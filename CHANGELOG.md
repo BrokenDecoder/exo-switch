@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Restore provider and model instructions and provider multi-select actions from PR #4.
+- Preview custom provider imports from 9Router and OmniRoute and import Claude Code session credentials.
+- Edit additional harness workspaces, resolve local marketplace entries, and configure a local sub2api gateway.
+- Configure redaction categories, tool handling, Stealth key pinning and activation probes.
+- Carry JSON output schemas, tool choices and supported image parts across protocol bridges.
+
 ## v2.0.4 | 2026-12-26 | Silent Compaction & Long-Session Reliability
 
 Keeps long Codex coding sessions running past upstream 100-turn limits, encrypted-history errors, and sudden stream drops automatically—without breaking prompt caching or slowing down normal turns.
