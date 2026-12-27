@@ -253,6 +253,8 @@ test('preview is side-effect free and explain documents native-first adapters', 
   const stateDir = path.join(temp, 'state');
   const codexHome = path.join(temp, 'codex');
   const opencodeDir = path.join(temp, 'opencode');
+  const patchedDir = path.join(temp, 'patched');
+  fs.mkdirSync(path.join(patchedDir, 'resources'), { recursive: true });
   try {
     const preview = runThemer(stateDir, {
       action: 'preview',
@@ -260,7 +262,10 @@ test('preview is side-effect free and explain documents native-first adapters', 
         harness: 'all', includeCss: true,
         theme: { foreground: '#E7EDF7', background: '#0C1320', accent: '#D97756', borderThickness: 2 },
         layout: { contentMaxWidth: 110, promptMaxHeight: 12, diffStyle: 'stacked' },
-        harnessOptions: { codex: { home: codexHome }, opencode: { configDir: opencodeDir } }
+        harnessOptions: {
+          codex: { home: codexHome }, opencode: { configDir: opencodeDir },
+          'claude-desktop': { target: 'patched', instanceDir: patchedDir }
+        }
       }
     });
     assert.equal(preview.ok, true);
@@ -268,12 +273,15 @@ test('preview is side-effect free and explain documents native-first adapters', 
     assert.equal(preview.results.length, 3);
     assert.equal(preview.results.find((r) => r.harness === 'codex').method, 'native-config');
     assert.equal(preview.results.find((r) => r.harness === 'opencode').method, 'native-config');
-    assert.ok(preview.results.find((r) => r.harness === 'claude-desktop').method.includes('style-injection'));
+    assert.equal(preview.results.find((r) => r.harness === 'claude-desktop').method, 'patched-config');
+    assert.equal(preview.results.find((r) => r.harness === 'claude-desktop').dryRun, true);
     assert.ok(preview.claudeDesktopCss.includes('--cds-role-accent-fill: #D97756'));
     assert.equal(preview.layout.contentMaxWidth, 110);
     assert.equal(fs.existsSync(codexHome), false, 'preview must not create Codex files');
     assert.equal(fs.existsSync(opencodeDir), false, 'preview must not create OpenCode files');
     assert.equal(fs.existsSync(stateDir), false, 'preview must not write state');
+    assert.equal(fs.existsSync(path.join(patchedDir, 'resources', 'claude-desktop-patch.json')), false, 'preview must not write the patched Claude config');
+    assert.equal(fs.existsSync(path.join(patchedDir, 'resources', 'claude-desktop-patch.js')), false, 'preview must not copy the Claude runtime');
 
     const explain = runThemer(stateDir, { action: 'explain', input: {} });
     assert.equal(explain.ok, true);

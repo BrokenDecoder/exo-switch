@@ -253,7 +253,47 @@ async function runApply(baseStateDir, input, forceDryRun = false) {
       }
       results.push(opencode.apply({ theme, layout, input: options.opencode, env, stateDir: baseStateDir, dryRun }));
     } else if (name === 'claude-desktop') {
-      results.push(await claude.apply({ theme, layout, options: options.claudeDesktop, stateDir: path.join(baseStateDir, 'claude-desktop') }));
+      if (dryRun) {
+        const claudeOptions = options.claudeDesktop || {};
+        const patched = claudeOptions.target === 'patched' || (!claudeOptions.target && claudeOptions.instanceDir);
+        if (patched) {
+          const base = typeof claudeOptions.instanceDir === 'string' && claudeOptions.instanceDir.trim()
+            ? path.join(path.resolve(claudeOptions.instanceDir.trim()), 'resources')
+            : '<instanceDir>/resources';
+          results.push({
+            ok: true,
+            harness: 'claude-desktop',
+            method: 'patched-config',
+            dryRun: true,
+            applied: {
+              colors: ['foreground', 'background', 'sidebarBackground', 'panelBackground', 'popoverBackground', 'userMessageBackground', 'accent', 'accentForeground', 'borderColor', 'selectionColor', 'mode'],
+              shape: ['borderThickness', 'cornerRadius']
+            },
+            files: [
+              { path: path.join(base, 'claude-desktop-patch.json'), action: 'would-update' },
+              { path: path.join(base, 'claude-desktop-patch.js'), action: 'would-write' },
+              { path: path.join(base, 'claude-desktop-theme.cjs'), action: 'would-write' }
+            ],
+            notes: ['Dry run: nothing was written. Patched mode requires restarting the instance after a real apply.']
+          });
+        } else {
+          results.push({
+            ok: true,
+            harness: 'claude-desktop',
+            method: 'style-injection',
+            dryRun: true,
+            skipped: true,
+            applied: {
+              colors: ['foreground', 'background', 'sidebarBackground', 'panelBackground', 'popoverBackground', 'userMessageBackground', 'accent', 'accentForeground', 'borderColor', 'selectionColor', 'mode'],
+              shape: ['borderThickness', 'cornerRadius']
+            },
+            files: [],
+            notes: ['Dry run: live mode would attach to (or launch with launch:true) Claude Desktop on a loopback DevTools port and inject CSS into renderer pages.']
+          });
+        }
+      } else {
+        results.push(await claude.apply({ theme, layout, options: options.claudeDesktop, stateDir: path.join(baseStateDir, 'claude-desktop') }));
+      }
     }
   }
 
