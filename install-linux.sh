@@ -10,6 +10,7 @@ INSTALL_DIR="${EXO_INSTALL_DIR:-$HOME/.local/lib/exo-switch}"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+USER_UID="$(id -u)"
 APP_DIR="$DATA_HOME/applications"
 ICON_DIR="$DATA_HOME/icons/hicolor/512x512/apps"
 AUTOSTART_DIR="$CONFIG_HOME/autostart"
@@ -67,16 +68,16 @@ for cand in "$SCRIPT_DIR/assets/icon.png" "$SCRIPT_DIR/icon.png"; do
 done
 
 echo "Stopping any running Exo Switch instance..."
-pkill -TERM -x exo-switch-ui 2>/dev/null || true
-pkill -TERM -x exo-switch 2>/dev/null || true
+pkill -u "$USER_UID" -TERM -x exo-switch-ui 2>/dev/null || true
+pkill -u "$USER_UID" -TERM -x exo-switch 2>/dev/null || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! pgrep -x exo-switch >/dev/null 2>&1 && ! pgrep -x exo-switch-ui >/dev/null 2>&1; then
+  if ! pgrep -u "$USER_UID" -x exo-switch >/dev/null 2>&1 && ! pgrep -u "$USER_UID" -x exo-switch-ui >/dev/null 2>&1; then
     break
   fi
   sleep 0.2
 done
-pkill -KILL -x exo-switch-ui 2>/dev/null || true
-pkill -KILL -x exo-switch 2>/dev/null || true
+pkill -u "$USER_UID" -KILL -x exo-switch-ui 2>/dev/null || true
+pkill -u "$USER_UID" -KILL -x exo-switch 2>/dev/null || true
 
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
