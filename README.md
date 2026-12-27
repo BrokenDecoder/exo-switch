@@ -12,7 +12,7 @@ Keep long coding sessions alive across **Codex**, **Claude Code**, **OpenCode**,
 
 <br />
 
-[![Version](https://img.shields.io/badge/version-2.0.3-7B5BFB?style=for-the-badge)](https://github.com/Exortal/exo-switch/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.0.4-7B5BFB?style=for-the-badge)](https://github.com/Exortal/exo-switch/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-x64-15181E?style=for-the-badge&logo=windows11&logoColor=ECEEF2)](#download--install)
 [![Linux](https://img.shields.io/badge/Linux-x64-15181E?style=for-the-badge&logo=linux&logoColor=ECEEF2)](#linux-x64)
 [![Rust](https://img.shields.io/badge/Rust-Native%20LTO-15181E?style=for-the-badge&logo=rust&logoColor=ECEEF2)](Cargo.toml)
@@ -114,26 +114,26 @@ Version 2.0 is a ground-up evolution of the desktop experience and proxy engine:
 
 ### Windows x64 (Installer or Portable)
 
-1. Download **`ExoSwitch-Setup-v2.0.3.exe`** and **`SHA256SUMS.txt`** from the [GitHub Releases](https://github.com/Exortal/exo-switch/releases/latest) page.
+1. Download **`ExoSwitch-Setup-v2.0.4.exe`** and **`SHA256SUMS.txt`** from the [GitHub Releases](https://github.com/Exortal/exo-switch/releases/latest) page.
 2. *(Optional)* Verify the checksum in PowerShell:
    ```powershell
-   Get-FileHash .\ExoSwitch-Setup-v2.0.3.exe -Algorithm SHA256
+   Get-FileHash .\ExoSwitch-Setup-v2.0.4.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
-3. Run **`ExoSwitch-Setup-v2.0.3.exe`**. It installs per-user under `%LOCALAPPDATA%\ExoSwitch` (no administrator rights required), creates Start Menu and Desktop shortcuts, and opens Exo Switch immediately.
+3. Run **`ExoSwitch-Setup-v2.0.4.exe`**. It installs per-user under `%LOCALAPPDATA%\ExoSwitch` (no administrator rights required), creates Start Menu and Desktop shortcuts, and opens Exo Switch immediately.
 
-Prefer a portable folder? Download **`exo-switch-v2.0.3-windows-x64.zip`**, extract it, and run **`exo-switch.exe`** while keeping **`exo-switch-ui.exe`** in the same folder.
+Prefer a portable folder? Download **`exo-switch-v2.0.4-windows-x64.zip`**, extract it, and run **`exo-switch.exe`** while keeping **`exo-switch-ui.exe`** in the same folder.
 
 > **Prerequisite:** Windows 10/11 x64 with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
 
 ### Linux x64
 
-1. Download **`exo-switch-v2.0.3-linux-x64.tar.gz`** and **`SHA256SUMS.txt`** from [GitHub Releases](https://github.com/Exortal/exo-switch/releases/latest).
+1. Download **`exo-switch-v2.0.4-linux-x64.tar.gz`** and **`SHA256SUMS.txt`** from [GitHub Releases](https://github.com/Exortal/exo-switch/releases/latest).
 2. Extract and install per-user (`~/.local/lib/exo-switch`, `~/.local/bin/exo-switch`, desktop launcher, icon, StatusNotifierItem tray):
    ```bash
    sha256sum -c --ignore-missing SHA256SUMS.txt
-   tar -xzf exo-switch-v2.0.3-linux-x64.tar.gz
-   cd exo-switch-v2.0.3-linux-x64
+   tar -xzf exo-switch-v2.0.4-linux-x64.tar.gz
+   cd exo-switch-v2.0.4-linux-x64
    ./install-linux.sh          # add --autostart to enable XDG login autostart
    ```
 3. **Headless / server / browser-only**: download **`exo-switch-linux-x64`** directly (`chmod +x exo-switch-linux-x64 && ./exo-switch-linux-x64 --headless`) — zero GTK/WebKitGTK dependencies required.
