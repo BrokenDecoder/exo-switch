@@ -473,6 +473,7 @@ mod tests {
             mirror_urls: Vec::new(),
             stealth_mode: true,
             session_filter_mode: String::new(),
+            decacher_mode: String::new(),
             stealth_pin_key: true,
             stealth_skip_probes: true,
             user_agent: String::new(),

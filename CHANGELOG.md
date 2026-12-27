@@ -8,6 +8,10 @@
 - Configure redaction categories, tool handling, Stealth key pinning and activation probes.
 - Carry JSON output schemas, tool choices and supported image parts across protocol bridges.
 - Preserve route notes through Silent Compaction and model fallbacks, carry sampling/user metadata across adapters, and cover metadata, user IDs and common editor tool payloads in Privacy Guard.
+- Add local `web2api` alongside the existing `sub2api` provider preset and document their default local ports/protocol choices.
+- Add opt-in local plugins with deterministic regex routes, JSONL provider telemetry, explicit harness/app actions, a reference plugin and docs.
+- Add an opt-in External Cache for exact repeated responses with TTL/entry limits, streaming capture, Privacy Guard bypass and local status/clear controls.
+- Expand Decacher into prompt-key, session-affinity, prompt-nonce and aggressive modes with per-provider overrides.
 
 ## v2.0.4 | 2026-12-26 | Silent Compaction & Long-Session Reliability
 

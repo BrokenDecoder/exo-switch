@@ -230,6 +230,9 @@ pub struct ProviderEntry {
     /// Per-provider Silent Compaction override: "" (inherit global), "auto", "windowed", "maximal", or "off".
     #[serde(default)]
     pub session_filter_mode: String,
+    /// Per-provider Decacher override: "" (inherit global), "off", "prompt_cache_key", "session_affinity", "prompt_nonce", or "aggressive".
+    #[serde(default)]
+    pub decacher_mode: String,
     #[serde(default = "default_true")]
     pub stealth_pin_key: bool,
     #[serde(default = "default_true")]
@@ -296,6 +299,23 @@ pub struct ProxyConfig {
     /// Rotate prompt cache affinity on Responses requests (best effort).
     #[serde(default)]
     pub decacher_enabled: bool,
+    /// Global Decacher strategy when `decacher_enabled` is on.
+    #[serde(default = "default_decacher_mode")]
+    pub decacher_mode: String,
+    /// Local plugin catalog and per-plugin enablement.
+    #[serde(default)]
+    pub plugins: crate::plugins::Settings,
+    /// Opt-in exact-response cache outside the provider process.
+    #[serde(default)]
+    pub external_cache_enabled: bool,
+    /// Cache directory. Empty uses `~/ExoProxy/external-cache`; relative paths
+    /// are resolved against `~/ExoProxy`.
+    #[serde(default)]
+    pub external_cache_dir: String,
+    #[serde(default = "default_external_cache_ttl")]
+    pub external_cache_ttl_seconds: u64,
+    #[serde(default = "default_external_cache_max_entries")]
+    pub external_cache_max_entries: usize,
     /// Optional GitHub repository slug ("owner/repo") for in-app release update checks.
     #[serde(default)]
     pub update_repo: String,
@@ -340,6 +360,15 @@ fn default_turn_limit_keep() -> usize {
 }
 fn default_session_filter_mode() -> String {
     "auto".to_string()
+}
+fn default_decacher_mode() -> String {
+    "prompt_cache_key".to_string()
+}
+fn default_external_cache_ttl() -> u64 {
+    3600
+}
+fn default_external_cache_max_entries() -> usize {
+    200
 }
 fn default_max_retries() -> usize {
     10
@@ -389,6 +418,12 @@ impl Default for ProxyConfig {
             privacy_filter_enabled: false,
             privacy_policy: Default::default(),
             decacher_enabled: false,
+            decacher_mode: default_decacher_mode(),
+            plugins: Default::default(),
+            external_cache_enabled: false,
+            external_cache_dir: String::new(),
+            external_cache_ttl_seconds: default_external_cache_ttl(),
+            external_cache_max_entries: default_external_cache_max_entries(),
             update_repo: String::new(),
             blocked_models: Vec::new(),
             hide_mascot: false,

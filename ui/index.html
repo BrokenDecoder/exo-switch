@@ -1839,13 +1839,47 @@
           <div class="sys-row">
             <div class="sys-info">
               <div class="sys-title">Decacher</div>
-              <div class="sys-desc">Use a fresh cache key on Responses requests. This can increase costs and quota usage. Providers may still cache prompts.</div>
+              <div class="sys-desc">Opt in to fresh prompt-cache affinity. This can increase costs and quota usage; pick a strategy below and override it per provider.</div>
             </div>
             <button class="toggle-pill" type="button" role="switch" aria-label="Decacher" aria-checked="false" onclick="toggleBoolSetting('decacher_enabled')">
               <span class="switch" id="swDecacher"></span>
               <span id="lblDecacher">Off</span>
             </button>
           </div>
+          <div class="field" style="padding:0 18px 10px">
+            <label for="setDecacherMode">Decacher strategy</label>
+            <select id="setDecacherMode" class="limit-select">
+              <option value="prompt_cache_key">Prompt cache key (Responses)</option>
+              <option value="session_affinity">Session affinity rotation (headers + IDs)</option>
+              <option value="prompt_nonce">Prompt nonce (strongest, disables prompt cache)</option>
+              <option value="aggressive">Aggressive (key + affinity + nonce)</option>
+            </select>
+            <small>Use session affinity or a prompt nonce when an upstream ignores a fresh <code>prompt_cache_key</code>.</small>
+          </div>
+          <div class="sys-row">
+            <div class="sys-info">
+              <div class="sys-title">External Cache</div>
+              <div class="sys-desc">Opt-in exact-response cache on disk for repeated requests. Privacy Guard bypasses it; use Clear cache after changing providers or notes.</div>
+            </div>
+            <button class="toggle-pill" type="button" role="switch" aria-label="External Cache" aria-checked="false" onclick="toggleBoolSetting('external_cache_enabled')">
+              <span class="switch" id="swExternalCache"></span>
+              <span id="lblExternalCache">Off</span>
+            </button>
+          </div>
+          <details class="sys-info">
+            <summary>External Cache options</summary>
+            <div class="field"><label for="setCacheDir">Cache directory (blank = ~/ExoProxy/external-cache)</label><input id="setCacheDir" placeholder="external-cache" maxlength="1024" /></div>
+            <div class="settings-grid">
+              <div class="field"><label for="setCacheTtl">TTL in seconds</label><input id="setCacheTtl" type="number" min="30" max="604800" /></div>
+              <div class="field"><label for="setCacheMax">Max cached responses</label><input id="setCacheMax" type="number" min="1" max="5000" /></div>
+            </div>
+            <div class="tool-bar">
+              <button type="button" class="btn btn-sm" onclick="refreshCacheStatus()">Refresh status</button>
+              <button type="button" class="btn btn-sm" onclick="clearExternalCache()">Clear cache</button>
+            </div>
+            <div id="cacheStatus" style="font-size:12px;color:var(--text-2);padding:0 18px 10px"></div>
+            <p style="font-size:11.5px;color:var(--text-3);padding:0 18px 12px;line-height:1.45">Exact matches only, up to 8 MiB per response. This is separate from provider-side prompt caching and can store prompts/responses on disk; keep the cache directory private.</p>
+          </details>
           <div class="sys-row">
             <div class="sys-info">
               <div class="sys-title">Runaway reasoning guard</div>
@@ -1856,13 +1890,14 @@
           <div class="sys-row local-tools">
             <div class="sys-info">
               <div class="sys-title">Codex &amp; model tools</div>
-              <div class="sys-desc">Manage local files, session credentials and the models published by this proxy.</div>
+              <div class="sys-desc">Manage local files, session credentials, plugins and the models published by this proxy.</div>
             </div>
             <div class="local-tools">
               <button class="btn btn-sm" onclick="openTool('workspace')">Edit workspace</button>
               <button class="btn btn-sm" onclick="openTool('history')">Align Codex history</button>
               <button class="btn btn-sm" onclick="openTool('auth')">Import auth.json</button>
               <button class="btn btn-sm" onclick="openTool('catalog')">Aggregation</button>
+              <button class="btn btn-sm" onclick="openTool('plugins')">Plugins</button>
             </div>
           </div>
           <div class="sys-row">
@@ -2074,6 +2109,18 @@
     <p>Off pins the first credential. On allows the session provider to select other imported credentials.</p>
     <p>Anthropic tokens use Messages at api.anthropic.com. Codex OAuth uses streaming Responses at chatgpt.com. API keys use api.openai.com. No browser sign-in or token refresh. Reimport expired tokens.</p>
   </section>
+  <section id="tool-plugins" class="modal-body" hidden>
+    <p>Local plugins live in <code id="pluginDir">~/ExoProxy/plugins</code>. The master switch is off by default; installed plugins are listed here and only run when enabled.</p>
+    <label class="look-row" for="pluginsEnabled">Enable local plugins<input type="checkbox" id="pluginsEnabled" onchange="setPluginsEnabled(this.checked)"></label>
+    <div class="tool-bar">
+      <button type="button" class="btn" onclick="toolTask(loadPlugins)">Reload catalog</button>
+      <button type="button" class="btn" onclick="copyText(pluginCatalogDir || byId('pluginDir').textContent)">Copy folder path</button>
+    </div>
+    <div id="pluginList" class="tool-list"></div>
+    <div class="field"><label for="pluginActionInput">Optional action input (JSON)</label><textarea id="pluginActionInput" rows="2" spellcheck="false" placeholder='{"provider":"relay"}'></textarea></div>
+    <pre id="pluginResult" style="white-space:pre-wrap;min-height:20px;font-size:11.5px"></pre>
+    <p style="font-size:11.5px;color:var(--text-3);line-height:1.45">Route rules run in the request path and are deterministic. Actions are explicit commands for harness/app integrations. See <code>docs/PLUGINS.md</code> and the sample under <code>plugins/demo-router-telemetry</code>.</p>
+  </section>
   <section id="tool-catalog" class="modal-body" hidden>
     <p>Publish selected models at <code>/v1/models</code>. Qualified IDs pin requests to one provider. Clear all to restore normal listing. Reactivate Codex through the proxy to refresh its picker.</p>
     <div class="tool-bar">
@@ -2105,6 +2152,7 @@
         <label>Quick Setup Preset</label>
         <div class="preset-row" id="presetRow">
           <button type="button" class="preset-pill" data-preset="sub2api" onclick="applyProviderPreset('sub2api')">Local sub2api</button>
+          <button type="button" class="preset-pill" data-preset="web2api" onclick="applyProviderPreset('web2api')">Local web2api</button>
           <button type="button" class="preset-pill" data-preset="openai" onclick="applyProviderPreset('openai')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#openai"/></svg>OpenAI / Relay</button>
           <button type="button" class="preset-pill" data-preset="claude" onclick="applyProviderPreset('claude')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#claude"/></svg>Claude</button>
           <button type="button" class="preset-pill" data-preset="deepseek" onclick="applyProviderPreset('deepseek')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#deepseek"/></svg>DeepSeek</button>
@@ -2141,6 +2189,17 @@
         <label class="look-row">Pin the first configured key in Stealth mode<input id="fStealthPin" type="checkbox"></label>
         <label class="look-row">Skip activation probes in Stealth mode<input id="fStealthProbes" type="checkbox"></label>
         <div style="font-size:11.5px;opacity:.75;margin-top:4px;line-height:1.4">On by default. In Auto mode, keep the incoming protocol; pin the first key, limit retries and skip synthetic activation probes. Selecting an explicit protocol opts into that adapter. Stealth does not redact prompts; enable Privacy Guard separately.</div>
+      </div>
+      <div class="field">
+        <label for="fDecacherMode">Decacher Override</label>
+        <select id="fDecacherMode">
+          <option value="">Inherit Global Setting</option>
+          <option value="off">Off (Disable for This Provider)</option>
+          <option value="prompt_cache_key">Prompt cache key (Responses)</option>
+          <option value="session_affinity">Session affinity rotation</option>
+          <option value="prompt_nonce">Prompt nonce</option>
+          <option value="aggressive">Aggressive (all)</option>
+        </select>
       </div>
       <div class="field">
         <label for="fSessionFilter">Silent Compaction Override</label>
@@ -2308,7 +2367,11 @@ let S = {
     cooldown_seconds: 60, turn_limit_max: 0, turn_limit_keep_recent: 20, max_retries: 10,
     session_filter_mode: 'auto', session_rotate_after: 0, session_compact_fallback: true,
     auto_failover: true, strict_model_failover: true, failover_queue: [],
-    circuit_failure_threshold: 3, circuit_cooldown_seconds: 90, privacy_filter_enabled: false, decacher_enabled: false, blocked_models: [], hide_mascot: false, update_repo: ''
+    circuit_failure_threshold: 3, circuit_cooldown_seconds: 90, privacy_filter_enabled: false,
+    decacher_enabled: false, decacher_mode: 'prompt_cache_key', blocked_models: [], hide_mascot: false,
+    plugins_enabled: false, plugins_disabled: [], external_cache_enabled: false,
+    external_cache_dir: '', external_cache_ttl_seconds: 3600, external_cache_max_entries: 200,
+    update_repo: ''
   },
   breakers: [], providers: [], model_usage: [], activity: [], trace: [],
   total_requests: 0, total_actual_calls: 0, in_progress: 0, failed_requests: 0,
@@ -3267,6 +3330,106 @@ async function savePrivacyPolicy() {
   catch (e) { toast(e.message); }
   await fetchState();
 }
+
+let pluginCatalogDir = '';
+async function refreshCacheStatus() {
+  const el = byId('cacheStatus');
+  if (!el) return;
+  try {
+    const r = await fetch('/_api/cache/status', {headers:{'X-Exo-Editor':'1'}, cache:'no-store'});
+    const d = await r.json();
+    if (!d.ok) return;
+    el.textContent = `${d.entries || 0} entries · ${((d.bytes || 0) / 1048576).toFixed(2)} MiB · ${d.hits || 0} hits · ${d.misses || 0} misses · ${d.writes || 0} writes`;
+  } catch { el.textContent = 'Cache status unavailable.'; }
+}
+async function clearExternalCache() {
+  if (!confirm('Clear the external response cache? This does not change provider prompt caches.')) return;
+  try {
+    const d = await toolRequest('cache/clear', {});
+    toast(`Cleared ${d.removed || 0} cache file(s)`);
+    await refreshCacheStatus();
+  } catch (e) { toast(e.message || 'Could not clear cache'); }
+}
+async function setPluginsEnabled(enabled) {
+  try {
+    await toolRequest('settings', {plugins_enabled: enabled});
+    await loadPlugins();
+    await fetchState();
+  } catch (e) { toast(e.message || 'Could not update plugins'); }
+}
+async function setPluginEnabled(slug, enabled) {
+  try {
+    await toolRequest('plugins/toggle', {slug, enabled});
+    await loadPlugins();
+  } catch (e) { toast(e.message || 'Could not update plugin'); }
+}
+async function loadPlugins() {
+  const d = await toolRequest('plugins');
+  pluginCatalogDir = d.dir || '';
+  const dir = byId('pluginDir');
+  if (dir) dir.textContent = pluginCatalogDir || '~/ExoProxy/plugins';
+  const master = byId('pluginsEnabled');
+  if (master) master.checked = !!d.enabled;
+  const list = byId('pluginList');
+  if (!list) return;
+  list.replaceChildren();
+  for (const p of (d.plugins || [])) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.cssText = 'padding:12px;margin-bottom:8px';
+    const head = document.createElement('label');
+    head.className = 'look-row';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !p.disabled;
+    box.disabled = !d.enabled;
+    box.onchange = () => setPluginEnabled(p.slug, box.checked);
+    const title = document.createElement('strong');
+    title.textContent = p.name + (p.version ? ' ' + p.version : '') + ' · ' + p.slug;
+    head.append(box, title);
+    card.append(head);
+    const desc = document.createElement('div');
+    desc.style.cssText = 'font-size:12px;color:var(--text-2);margin:4px 0';
+    desc.textContent = p.description || 'No description.';
+    card.append(desc);
+    const caps = document.createElement('div');
+    caps.className = 'tag t-muted';
+    caps.textContent = (p.capabilities || []).join(' · ') || 'no capabilities';
+    card.append(caps);
+    for (const action of (p.actions || [])) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm';
+      button.style.margin = '8px 6px 0 0';
+      button.disabled = !d.enabled || p.disabled || !p.has_command;
+      button.textContent = action.name + (action.scope ? ' (' + action.scope + ')' : '');
+      button.onclick = () => runPluginAction(p.slug, action.id);
+      card.append(button);
+    }
+    list.append(card);
+  }
+  for (const error of (d.errors || [])) {
+    const row = document.createElement('div');
+    row.className = 'problem';
+    row.style.cssText = 'padding:8px 0;font-size:12px';
+    row.textContent = error.slug + ': ' + error.message;
+    list.append(row);
+  }
+  if (!list.children.length) list.textContent = 'No plugins found. Copy a plugin folder into the directory above, then reload.';
+  toolStatus(`${(d.plugins || []).length} plugin(s) loaded${d.enabled ? '' : ' · enable local plugins to run them'}`);
+}
+async function runPluginAction(slug, action) {
+  let input = {};
+  const raw = byId('pluginActionInput')?.value.trim() || '';
+  if (raw) {
+    try { input = JSON.parse(raw); }
+    catch { toast('Action input must be valid JSON'); return; }
+  }
+  try {
+    const result = await toolRequest('plugins/action', {slug, action, input});
+    byId('pluginResult').textContent = JSON.stringify(result, null, 2);
+  } catch (e) { byId('pluginResult').textContent = e.message || 'Plugin action failed.'; }
+}
 function renderSettings() {
   for (const e of document.querySelectorAll('[data-privacy]')) e.checked = S.settings?.privacy_policy?.[e.dataset.privacy] ?? (e.dataset.privacy !== 'restore_tool_arguments');
   if (S.local_url) applyMascotSetting();
@@ -3279,6 +3442,10 @@ function renderSettings() {
   setVal('setTurnKeep', st.turn_limit_keep_recent);
   setVal('setSfMode', st.session_filter_mode || 'auto');
   setVal('setSessionRotate', st.session_rotate_after ?? 0);
+  setVal('setDecacherMode', st.decacher_mode || 'prompt_cache_key');
+  setVal('setCacheDir', st.external_cache_dir || '');
+  setVal('setCacheTtl', st.external_cache_ttl_seconds ?? 3600);
+  setVal('setCacheMax', st.external_cache_max_entries ?? 200);
   setVal('setBreakerThreshold', st.circuit_failure_threshold);
   setVal('setBreakerCooldown', st.circuit_cooldown_seconds);
 
@@ -3307,7 +3474,7 @@ function renderSettings() {
   document.getElementById('lblAutoFailover').textContent = st.auto_failover ? 'Enabled' : 'Off';
   document.getElementById('swStrictModel').classList.toggle('on', !!st.strict_model_failover);
   document.getElementById('lblStrictModel').textContent = st.strict_model_failover ? 'Strict' : 'Relaxed';
-  for (const [suffix, key] of [['Privacy', 'privacy_filter'], ['Decacher', 'decacher']]) {
+  for (const [suffix, key] of [['Privacy', 'privacy_filter'], ['Decacher', 'decacher'], ['ExternalCache', 'external_cache']]) {
     const active = !!st[key + '_enabled'];
     const control = document.getElementById('sw' + suffix);
     control.classList.toggle('on', active);
@@ -3387,6 +3554,7 @@ async function fetchState() {
   }
   applyMascotSetting();
   renderAll();
+  refreshCacheStatus();
   if (!S.onboarding_seen && !guideShownOnBoot) {
     guideShownOnBoot = true;
     openGuide(0);
@@ -3709,6 +3877,10 @@ async function saveSettings() {
     turn_limit_keep_recent: Number(document.getElementById('setTurnKeep').value) || 0,
     session_filter_mode: document.getElementById('setSfMode')?.value || 'auto',
     session_rotate_after: Number(document.getElementById('setSessionRotate')?.value) || 0,
+    decacher_mode: document.getElementById('setDecacherMode')?.value || 'prompt_cache_key',
+    external_cache_dir: document.getElementById('setCacheDir')?.value.trim() || '',
+    external_cache_ttl_seconds: Number(document.getElementById('setCacheTtl')?.value) || 3600,
+    external_cache_max_entries: Number(document.getElementById('setCacheMax')?.value) || 200,
     circuit_failure_threshold: Number(document.getElementById('setBreakerThreshold').value) || 3,
     circuit_cooldown_seconds: Number(document.getElementById('setBreakerCooldown').value) || 90,
   };
@@ -3729,6 +3901,7 @@ async function toggleBoolSetting(key) {
     strict_model_failover: next ? 'Strict Model Lock ON (no silent downgrades)' : 'Strict Model Lock relaxed',
     privacy_filter_enabled: next ? 'Privacy Guard enabled' : 'Privacy Guard off',
     decacher_enabled: next ? 'Decacher enabled' : 'Decacher off',
+    external_cache_enabled: next ? 'External Cache enabled' : 'External Cache off',
     model_upgrader_enabled: next ? 'Smart Model Upgrader enabled' : 'Smart Model Upgrader paused',
     session_compact_fallback: next ? 'Auto-Compact Escalation enabled' : 'Auto-Compact Escalation off',
   };
@@ -3741,7 +3914,8 @@ const toolLabels = {
   workspace: ['Harness workspace', 'Save changes'],
   history: ['Align Codex history', 'Align to custom'],
   auth: ['Import session credentials', 'Import for this session'],
-  catalog: ['Model aggregation', 'Save selection']
+  catalog: ['Model aggregation', 'Save selection'],
+  plugins: ['Plugins', 'Close']
 };
 let activeTool, openedFile, catalogRows, catalogSelection;
 
@@ -3803,6 +3977,7 @@ function openTool(kind) {
     return changeDocument();
   }
   if (kind === 'catalog') return loadCatalog();
+  if (kind === 'plugins') return toolTask(loadPlugins);
   if (kind === 'history') {
     toolEl('historyReport').textContent = '';
     return toolTask(() => historyAction('status'));
@@ -4011,6 +4186,7 @@ function selectCatalog(mode) {
 function saveTool() {
   if (activeTool === 'workspace') return loadDocument(true);
   if (activeTool === 'auth') return toolTask(importSessionAuth);
+  if (activeTool === 'plugins') return closeTool();
   if (activeTool === 'history') {
     if (confirm('Have you quit Codex? Align all eligible chats to custom now?'))
       return toolTask(() => historyAction('sync'));
@@ -4652,6 +4828,7 @@ function openDrawer() {
   byId('fStealthPin').checked = byId('fStealthProbes').checked = true;
   document.getElementById('fStealth').checked = true;
   document.getElementById('fSessionFilter').value = '';
+  document.getElementById('fDecacherMode').value = '';
   drawerAccent = '#E86A33'; renderSwatches();
   document.body.classList.add('modal-open');
   document.getElementById('drawerBg').classList.add('open');
@@ -4676,6 +4853,7 @@ async function editSelected() {
   byId('fStealthProbes').checked = p.stealth_skip_probes !== false;
   document.getElementById('fStealth').checked = p.stealth_mode !== false;
   document.getElementById('fSessionFilter').value = p.session_filter_mode || '';
+  document.getElementById('fDecacherMode').value = p.decacher_mode || '';
   document.getElementById('fMirrors').value = (p.mirror_urls || []).join('\n');
   const hdrs = p.extra_headers || {};
   document.getElementById('fHeaders').value = Object.entries(hdrs).map(([k,v]) => `${k}: ${v}`).join('\n');
@@ -4713,6 +4891,7 @@ async function saveProvider() {
     stealth_skip_probes: byId("fStealthProbes").checked,
     stealth_mode: !!document.getElementById('fStealth').checked,
     session_filter_mode: document.getElementById('fSessionFilter').value || '',
+    decacher_mode: document.getElementById('fDecacherMode').value || '',
     agents_md: byId("fAgentsMd").value,
     mirror_urls: document.getElementById('fMirrors').value,
     extra_headers,
@@ -5131,7 +5310,12 @@ const PROVIDER_PRESETS = {
   sub2api: {
     name: 'Local sub2api', sub: 'Local subscription gateway', url: 'http://127.0.0.1:8080/v1',
     env: 'SUB2API_API_KEY', proto: 'responses', accent: '#38BDF8',
-    hint: 'Enter the gateway-issued API key and choose the protocol exposed by your local sub2api group. Manage subscriptions in sub2api.'
+    hint: 'Enter the gateway-issued API key and choose the protocol exposed by your local sub2api group. Sub2API defaults to port 8080; manage subscriptions in Sub2API.'
+  },
+  web2api: {
+    name: 'Local web2api', sub: 'Local web-backed model gateway', url: 'http://127.0.0.1:8081/v1',
+    env: 'WEB2API_API_KEY', proto: 'chat_completions', accent: '#14B8A6',
+    hint: 'Enter the local gateway key (use <code>none</code> placeholder if auth is disabled). Gemini-web2api defaults to port 8081 and usually exposes OpenAI Chat Completions; switch the protocol to Responses or Gemini if that build supports it.'
   },
   openai: {
     name: '', sub: '', url: '', env: 'OPENAI_API_KEY', proto: 'auto', accent: '#22C55E',

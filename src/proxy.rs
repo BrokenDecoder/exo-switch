@@ -439,6 +439,10 @@ pub struct AppState {
     pub daily_buckets: Mutex<BTreeMap<String, DailyTokenBucket>>,
     pub usage_dirty: AtomicBool,
     pub usage_sync: UsageSyncStore,
+    pub plugins: Mutex<crate::plugins::Catalog>,
+    pub external_cache_hits: AtomicU64,
+    pub external_cache_misses: AtomicU64,
+    pub external_cache_writes: AtomicU64,
 }
 
 impl AppState {
@@ -524,6 +528,10 @@ impl AppState {
             daily_buckets: Mutex::new(daily_map),
             usage_dirty: AtomicBool::new(false),
             usage_sync: UsageSyncStore::new(),
+            plugins: Mutex::new(crate::plugins::Catalog::load()),
+            external_cache_hits: AtomicU64::new(0),
+            external_cache_misses: AtomicU64::new(0),
+            external_cache_writes: AtomicU64::new(0),
         })
     }
 
@@ -1392,28 +1400,6 @@ fn extract_model_from_reqwest_headers(headers: &reqwest::header::HeaderMap) -> S
         }
     }
     String::new()
-}
-
-/// Change routing affinity, not the prompt. Providers may still serve cache hits.
-fn fresh_cache_key(body: Bytes) -> Bytes {
-    let Ok(Value::Object(mut fields)) = serde_json::from_slice(&body) else {
-        return body;
-    };
-    fields.insert(
-        "prompt_cache_key".into(),
-        json!(format!("exo-{}", uuid::Uuid::new_v4())),
-    );
-    Bytes::from(Value::Object(fields).to_string())
-}
-
-#[test]
-fn decacher_replaces_only_the_cache_key() {
-    let req = Bytes::from_static(br#"{"input":"test","prompt_cache_key":"stable"}"#);
-    let run = || serde_json::from_slice::<Value>(&fresh_cache_key(req.clone())).unwrap();
-    let first = run();
-    assert_eq!(first["input"], "test");
-    assert_ne!(first["prompt_cache_key"], "stable");
-    assert_ne!(first["prompt_cache_key"], run()["prompt_cache_key"]);
 }
 
 fn rewrite_request_model(body: &Bytes, new_model: &str) -> Bytes {
@@ -2524,8 +2510,25 @@ async fn forward(
         }
     }
 
+    let plugin_route = if track_inference && !qualified {
+        crate::plugins::route(&state, &cfg_snap, &req_model_any, clean_sub)
+    } else {
+        None
+    };
+    if let Some(decision) = plugin_route.as_ref() {
+        if let Some(model) = decision.model.as_ref() {
+            if !is_gemini_path(clean_sub) {
+                body_bytes = rewrite_request_model(&body_bytes, model);
+            }
+            req_model_any = model.clone();
+        }
+    }
+    let routed_pid = plugin_route
+        .as_ref()
+        .map(|decision| decision.provider.as_str())
+        .or(synced_pid.as_deref());
     let Some((primary_pid, primary_entry, primary_name)) =
-        resolve_active_provider(&cfg_snap, synced_pid.as_deref())
+        resolve_active_provider(&cfg_snap, routed_pid)
     else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2573,6 +2576,9 @@ async fn forward(
     } else {
         String::new()
     };
+    if track_inference {
+        crate::live::note_route(&primary_pid, &selected_model);
+    }
 
     if blocked(&req_model_any, &cfg_snap.blocked_models) {
         if !crate::anti_luna::is_luna_model(&req_model_any) {
@@ -2647,19 +2653,14 @@ async fn forward(
         }
     }
 
+    // Keep the pre-decache body for Silent Compaction's stable session key.
+    // Decacher itself is applied per candidate below so a provider override can
+    // select a different strategy (or opt out) without changing the key.
     let pre_decacher_body = if cfg_snap.decacher_enabled {
         Some(body_bytes.clone())
     } else {
         None
     };
-    if cfg_snap.decacher_enabled
-        && track_inference
-        && clean_sub
-            .trim_end_matches('/')
-            .eq_ignore_ascii_case("responses")
-    {
-        body_bytes = fresh_cache_key(body_bytes);
-    }
 
     let req_started = Instant::now();
     let rec_id = if track_inference {
@@ -2747,6 +2748,20 @@ async fn forward(
             (selected_model.clone(), shaped_raw.clone())
         };
         let note_format = crate::agents_md::WireFormat::from_subpath(clean_sub);
+        let decache_mode = crate::decache::effective_mode(&cfg_snap, entry);
+        let decache = (decache_mode != crate::decache::Mode::Off).then(crate::decache::Fresh::new);
+        if let Some(fresh) = decache.as_ref() {
+            let decache_format = if clean_sub
+                .trim_end_matches('/')
+                .to_ascii_lowercase()
+                .starts_with("responses")
+            {
+                crate::agents_md::WireFormat::Responses
+            } else {
+                note_format
+            };
+            req_body = crate::decache::apply_body(req_body, decache_format, decache_mode, fresh);
+        }
         let note_for = |requested: &str, sent: &str| -> Option<String> {
             if !track_inference {
                 return None;
@@ -2789,7 +2804,7 @@ async fn forward(
                 cfg_snap.turn_limit_max,
                 cfg_snap.turn_limit_keep_recent,
                 cfg_snap.session_rotate_after,
-                cfg_snap.decacher_enabled,
+                decache_mode.rotates_prompt_key(),
             );
             base_body = pf.body;
             req_body = base_body.clone();
@@ -2804,7 +2819,7 @@ async fn forward(
                 raw_unfolded_body = crate::session_filter::apply_alias_to_body_if_present(
                     raw_unfolded_body,
                     alias,
-                    !cfg_snap.decacher_enabled,
+                    !decache_mode.rotates_prompt_key(),
                 );
             }
             if pf.folded {
@@ -3038,6 +3053,9 @@ async fn forward(
                     }
                 }
                 apply_provider_headers(&mut up_headers, entry, &base_url);
+            }
+            if let Some(fresh) = decache.as_ref() {
+                crate::decache::apply_headers(&mut up_headers, decache_mode, fresh);
             }
             if let Some(ref alias) = active_session_alias {
                 crate::session_filter::apply_session_alias_to_headers(&mut up_headers, alias);

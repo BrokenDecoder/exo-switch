@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
 mod agents_md;
 mod aggregation;
@@ -7,8 +8,10 @@ mod auth_import;
 mod cc_compat;
 mod changelog;
 mod config;
+mod decache;
 mod dubias;
 mod endpoint;
+mod external_cache;
 mod features;
 mod geo;
 mod guard;
@@ -16,6 +19,7 @@ mod harnesses;
 mod live;
 mod notices;
 mod overlay;
+mod plugins;
 mod privacy;
 mod probe;
 mod providers;
@@ -417,6 +421,7 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
                 "user_agent": entry.user_agent,
                 "stealth_mode": entry.stealth_mode,
                 "session_filter_mode": entry.session_filter_mode,
+                "decacher_mode": entry.decacher_mode,
                 "is_default": pid == cfg_snap.default_provider,
                 "is_codex_active": pid == codex_pid,
                 "route": format!("/p/{}/v1", pid),
@@ -453,6 +458,13 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
             "privacy_filter_enabled": cfg_snap.privacy_filter_enabled,
             "privacy_policy": cfg_snap.privacy_policy,
             "decacher_enabled": cfg_snap.decacher_enabled,
+            "decacher_mode": cfg_snap.decacher_mode,
+            "plugins_enabled": cfg_snap.plugins.enabled,
+            "plugins_disabled": cfg_snap.plugins.disabled,
+            "external_cache_enabled": cfg_snap.external_cache_enabled,
+            "external_cache_dir": cfg_snap.external_cache_dir,
+            "external_cache_ttl_seconds": cfg_snap.external_cache_ttl_seconds,
+            "external_cache_max_entries": cfg_snap.external_cache_max_entries,
             "update_repo": resolved_update_repo(&cfg_snap.update_repo),
             "notify_luna": cfg_snap.notify_luna,
             "blocked_models": cfg_snap.blocked_models,
@@ -475,6 +487,9 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
         "decrypt_repairs": state.decrypt_repairs.load(Ordering::Relaxed),
         "session_rotations": state.session_rotations.load(Ordering::Relaxed),
         "auto_compactions": state.auto_compactions.load(Ordering::Relaxed),
+        "external_cache_hits": state.external_cache_hits.load(Ordering::Relaxed),
+        "external_cache_misses": state.external_cache_misses.load(Ordering::Relaxed),
+        "external_cache_writes": state.external_cache_writes.load(Ordering::Relaxed),
         "upgrader_hits": upgrader::hits_snapshot(),
         "secrets_redacted": state.secrets_redacted.load(Ordering::Relaxed),
         "total_input_tokens": state.total_input_tokens.load(Ordering::Relaxed),
@@ -537,6 +552,13 @@ struct SettingsReq {
     privacy_filter_enabled: Option<bool>,
     privacy_policy: Option<privacy::Policy>,
     decacher_enabled: Option<bool>,
+    decacher_mode: Option<String>,
+    plugins_enabled: Option<bool>,
+    plugins_disabled: Option<Vec<String>>,
+    external_cache_enabled: Option<bool>,
+    external_cache_dir: Option<String>,
+    external_cache_ttl_seconds: Option<u64>,
+    external_cache_max_entries: Option<usize>,
     update_repo: Option<String>,
     blocked_models: Option<Vec<String>>,
     hide_mascot: Option<bool>,
@@ -642,6 +664,40 @@ async fn api_settings(
         }
         if let Some(v) = req.decacher_enabled {
             cfg.decacher_enabled = v;
+        }
+        if let Some(mode) = req.decacher_mode {
+            cfg.decacher_mode = decache::Mode::parse(&mode).as_str().to_string();
+        }
+        if let Some(v) = req.plugins_enabled {
+            cfg.plugins.enabled = v;
+        }
+        if let Some(v) = req.external_cache_enabled {
+            cfg.external_cache_enabled = v;
+        }
+        if let Some(dir) = req.external_cache_dir {
+            cfg.external_cache_dir = dir.trim().to_string();
+        }
+        if let Some(v) = req.external_cache_ttl_seconds {
+            cfg.external_cache_ttl_seconds = v.clamp(30, 7 * 24 * 3600);
+        }
+        if let Some(v) = req.external_cache_max_entries {
+            cfg.external_cache_max_entries = v.clamp(1, 5000);
+        }
+        if let Some(ids) = req.plugins_disabled {
+            let mut clean: Vec<String> = ids
+                .into_iter()
+                .map(|id| id.trim().to_ascii_lowercase())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 64
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+                .collect();
+            clean.sort();
+            clean.dedup();
+            cfg.plugins.disabled = clean;
         }
         if let Some(v) = req.model_upgrader_enabled {
             cfg.model_upgrader_enabled = v;
@@ -842,6 +898,8 @@ struct SaveProviderReq {
     #[serde(default)]
     session_filter_mode: Option<String>,
     #[serde(default)]
+    decacher_mode: Option<String>,
+    #[serde(default)]
     stealth_pin_key: Option<bool>,
     #[serde(default)]
     stealth_skip_probes: Option<bool>,
@@ -980,6 +1038,18 @@ async fn api_save_provider(
             })
             .or_else(|| prev.as_ref().map(|p| p.session_filter_mode.clone()))
             .unwrap_or_default();
+        let decacher_mode = req
+            .decacher_mode
+            .map(|m| {
+                let t = m.trim().to_ascii_lowercase();
+                if t.is_empty() || t == "inherit" {
+                    String::new()
+                } else {
+                    decache::Mode::parse(&t).as_str().to_string()
+                }
+            })
+            .or_else(|| prev.as_ref().map(|p| p.decacher_mode.clone()))
+            .unwrap_or_default();
 
         let primary_key = keys.first().cloned().unwrap_or_default();
         let env_pair = (env_key.clone(), primary_key, stealth_mode);
@@ -1008,6 +1078,7 @@ async fn api_save_provider(
                     .unwrap_or_default(),
                 stealth_mode,
                 session_filter_mode,
+                decacher_mode,
                 stealth_pin_key: req
                     .stealth_pin_key
                     .or_else(|| prev.as_ref().map(|p| p.stealth_pin_key))
@@ -1364,6 +1435,12 @@ async fn api_import(
         cfg.privacy_filter_enabled = req.config.privacy_filter_enabled;
         cfg.privacy_policy = req.config.privacy_policy;
         cfg.decacher_enabled = req.config.decacher_enabled;
+        cfg.decacher_mode = req.config.decacher_mode;
+        cfg.plugins = req.config.plugins;
+        cfg.external_cache_enabled = req.config.external_cache_enabled;
+        cfg.external_cache_dir = req.config.external_cache_dir;
+        cfg.external_cache_ttl_seconds = req.config.external_cache_ttl_seconds;
+        cfg.external_cache_max_entries = req.config.external_cache_max_entries;
         cfg.failover_queue = req
             .config
             .failover_queue
@@ -2352,6 +2429,8 @@ async fn main() {
         .route("/_api/export", get(api_export))
         .route("/_api/import", post(api_import))
         .route("/_api/cc-switch/status", get(api_cc_switch_status))
+        .route("/_api/plugins", get(plugins::api_list))
+        .route("/_api/cache/status", get(external_cache::api_status))
         .route("/_api/cc-switch/import-db", post(api_cc_switch_import_db))
         .route("/_api/cc-switch/import-json", post(api_cc_switch_import_json))
         .route("/_api/cc-switch/export", get(api_cc_switch_export))
@@ -2378,6 +2457,9 @@ async fn main() {
                 .route("/_api/workspace/manifest", post(workspace::manifest))
                 .route("/_api/import/router", post(api_import_router))
                 .route("/_api/import/oauth", post(auth_import::import))
+                .route("/_api/plugins/toggle", post(plugins::api_toggle))
+                .route("/_api/plugins/action", post(plugins::api_action))
+                .route("/_api/cache/clear", post(external_cache::api_clear))
                 .route("/_api/aggregation/catalog", post(aggregation::save))
                 .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
                 .layer(axum::middleware::from_fn(guard::local_editor)),

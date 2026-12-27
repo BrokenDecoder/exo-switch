@@ -277,6 +277,7 @@ pub fn merge_builtin_providers(cfg: &mut ProxyConfig) {
                     user_agent: String::new(),
                     stealth_mode: true,
                     session_filter_mode: String::new(),
+                    decacher_mode: String::new(),
                     stealth_pin_key: true,
                     stealth_skip_probes: true,
                 },
