@@ -31,5 +31,5 @@
     "linux": ["sh", "plugin.sh"],
     "macos": ["sh", "plugin.sh"]
   },
-  "timeout_ms": 5000
+  "timeout_ms": 15000
 }

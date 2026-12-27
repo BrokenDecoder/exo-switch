@@ -38,6 +38,7 @@ const MAX_COMMAND_OUTPUT: usize = 1024 * 1024;
 const MAX_PLUGINS: usize = 64;
 const MAX_EVENT_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 1500;
+const MAX_TIMEOUT_MS: u64 = 15_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -415,7 +416,7 @@ pub fn list_json(state: &AppState, cfg: &ProxyConfig) -> Value {
                     "scope": if a.scope.is_empty() { "app" } else { &a.scope }
                 })).collect::<Vec<_>>(),
                 "has_command": !m.commands.current().is_empty(),
-                "timeout_ms": m.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(100, 5000),
+                "timeout_ms": m.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(100, MAX_TIMEOUT_MS),
             })
         })
         .collect();
@@ -537,7 +538,7 @@ pub async fn run_action(state: Arc<AppState>, req: ActionReq) -> Result<Value, S
         &plugin.manifest.slug,
         argv,
         payload,
-        plugin.manifest.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(100, 5000),
+        plugin.manifest.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(100, MAX_TIMEOUT_MS),
     )
     .await?;
     Ok(value)
@@ -797,7 +798,7 @@ mod tests {
             "demo-router-telemetry",
             &argv,
             json!({"hook":"action","action":"report","context":{"provider_ids":["relay"]}}),
-            5000,
+            MAX_TIMEOUT_MS,
         )
         .await
         .unwrap();

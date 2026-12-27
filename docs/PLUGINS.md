@@ -35,7 +35,7 @@ grow, but the fields below are validated:
 | `routes` | Ordered deterministic route rules for `provider.route`. |
 | `actions` | Explicit user-triggered commands for `actions`. |
 | `commands` | Platform command arrays: `windows`, `linux`, `macos`. Each is an argv array, not a shell string. Commands run with the plugin folder as cwd. |
-| `timeout_ms` | Action/command timeout, clamped to 100–5000 ms (default 1500). |
+| `timeout_ms` | Action/command timeout, clamped to 100–15000 ms (default 1500). |
 
 ### Deterministic routes
 
