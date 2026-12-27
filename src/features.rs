@@ -533,6 +533,12 @@ pub fn responses_to_chat_completions(body: &[u8]) -> Option<Bytes> {
         if let Some(temp) = obj.get("temperature") {
             out.insert("temperature".into(), temp.clone());
         }
+        if let Some(top_p) = obj.get("top_p") {
+            out.insert("top_p".into(), top_p.clone());
+        }
+    }
+    if let Some(user) = obj.get("user") {
+        out.insert("user".into(), user.clone());
     }
     if let Some(format) = parsed.pointer("/text/format") {
         match format["type"].as_str() {
@@ -1339,6 +1345,17 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
         if let Some(temp) = obj.get("temperature") {
             out.insert("temperature".into(), temp.clone());
         }
+        if let Some(top_p) = obj.get("top_p") {
+            out.insert("top_p".into(), top_p.clone());
+        }
+    }
+    if let Some(user_id) = obj
+        .get("metadata")
+        .and_then(|metadata| metadata.get("user_id"))
+        .or_else(|| obj.get("user"))
+        .and_then(Value::as_str)
+    {
+        out.insert("metadata".into(), json!({"user_id": user_id}));
     }
 
     if !system_parts.is_empty() {

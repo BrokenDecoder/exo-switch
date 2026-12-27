@@ -2746,21 +2746,23 @@ async fn forward(
         } else {
             (selected_model.clone(), shaped_raw.clone())
         };
-        let mut unnoted_body = req_body.clone();
-        let with_notes = |body: Bytes, requested: &str, sent: &str| {
-            if track_inference {
-                if let Some(notes) = crate::agents_md::compose(entry, requested, sent) {
-                    let text =
-                        crate::privacy::Guard::from_config(&cfg_snap).protect_note(notes.text);
-                    let format = crate::agents_md::WireFormat::from_subpath(clean_sub);
-                    if let Some(updated) = crate::agents_md::inject(&body, format, &text) {
-                        return updated;
-                    }
-                }
+        let note_format = crate::agents_md::WireFormat::from_subpath(clean_sub);
+        let note_for = |requested: &str, sent: &str| -> Option<String> {
+            if !track_inference {
+                return None;
             }
-            body
+            crate::agents_md::compose(entry, requested, sent).map(|notes| {
+                crate::privacy::Guard::from_config(&cfg_snap).protect_note(notes.text)
+            })
         };
-        req_body = with_notes(req_body, &selected_model, &sent_model);
+        let mut current_notes = note_for(&selected_model, &sent_model);
+        if let Some(text) = current_notes.as_deref() {
+            if let Some(updated) = crate::agents_md::inject(&req_body, note_format, text) {
+                req_body = updated;
+            } else {
+                current_notes = None;
+            }
+        }
         let mut base_body = req_body.clone();
         let mut raw_unfolded_body = base_body.clone();
         let sf_mode = crate::session_filter::FilterMode::resolve(
@@ -3189,9 +3191,6 @@ async fn forward(
                                 if changed {
                                     stripped_compat = true;
                                     req_body = cleaned.clone();
-                                    unnoted_body =
-                                        strip_stateless_responses_fields(&unnoted_body, strip_prev)
-                                            .0;
                                     base_body = cleaned;
                                     trace_line(&format!(
                                         "COMPAT_STRIP    | pid={:<11} | stripped stateless-unsupported fields and retrying",
@@ -3239,18 +3238,25 @@ async fn forward(
                                     || err_lower.contains("paused"))
                             {
                                 used_fallback = true;
+                                let previous_notes = current_notes.take();
                                 let rewritten =
-                                    rewrite_request_model(&unnoted_body, &fallback_model);
+                                    rewrite_request_model(&base_body, &fallback_model);
                                 let (mapped_m, mapped_b) = maybe_append_free_suffix(
                                     &base_url,
                                     entry,
                                     &fallback_model,
                                     rewritten,
                                 );
-                                let mapped_b = with_notes(mapped_b, &fallback_model, &mapped_m);
-                                base_body = mapped_b.clone();
-                                sent_model = mapped_m;
-                                base_body = mapped_b.clone();
+                                let next_notes = note_for(&fallback_model, &mapped_m);
+                                let (mapped_b, base_notes_ok) = match crate::agents_md::replace(
+                                    &mapped_b,
+                                    note_format,
+                                    previous_notes.as_deref(),
+                                    next_notes.as_deref(),
+                                ) {
+                                    Some(body) => (body, true),
+                                    None => (mapped_b, false),
+                                };
                                 let raw_rewritten =
                                     rewrite_request_model(&raw_unfolded_body, &fallback_model);
                                 let (_, raw_mapped) = maybe_append_free_suffix(
@@ -3259,8 +3265,24 @@ async fn forward(
                                     &fallback_model,
                                     raw_rewritten,
                                 );
+                                let (raw_mapped, raw_notes_ok) = match crate::agents_md::replace(
+                                    &raw_mapped,
+                                    note_format,
+                                    previous_notes.as_deref(),
+                                    next_notes.as_deref(),
+                                ) {
+                                    Some(body) => (body, true),
+                                    None => (raw_mapped, false),
+                                };
+                                current_notes = if base_notes_ok && raw_notes_ok {
+                                    next_notes
+                                } else {
+                                    previous_notes
+                                };
+                                base_body = mapped_b;
                                 raw_unfolded_body = raw_mapped;
-                                req_body = rebridge_body(bridge_mode, &mapped_b, &sent_model);
+                                sent_model = mapped_m;
+                                req_body = rebridge_body(bridge_mode, &base_body, &sent_model);
                                 continue;
                             }
                             if matches!(status_u16, 401 | 403) {
@@ -4516,8 +4538,6 @@ async fn forward(
                         if changed {
                             stripped_compat = true;
                             req_body = cleaned.clone();
-                            unnoted_body =
-                                strip_stateless_responses_fields(&unnoted_body, strip_prev).0;
                             base_body = cleaned;
                             continue;
                         }
@@ -4562,13 +4582,20 @@ async fn forward(
                             || err_lower.contains("paused"))
                     {
                         used_fallback = true;
-                        let rewritten = rewrite_request_model(&unnoted_body, &fallback_model);
+                        let previous_notes = current_notes.take();
+                        let rewritten = rewrite_request_model(&base_body, &fallback_model);
                         let (mapped_m, mapped_b) =
                             maybe_append_free_suffix(&base_url, entry, &fallback_model, rewritten);
-                        let mapped_b = with_notes(mapped_b, &fallback_model, &mapped_m);
-                        base_body = mapped_b.clone();
-                        sent_model = mapped_m;
-                        base_body = mapped_b.clone();
+                        let next_notes = note_for(&fallback_model, &mapped_m);
+                        let (mapped_b, base_notes_ok) = match crate::agents_md::replace(
+                            &mapped_b,
+                            note_format,
+                            previous_notes.as_deref(),
+                            next_notes.as_deref(),
+                        ) {
+                            Some(body) => (body, true),
+                            None => (mapped_b, false),
+                        };
                         let raw_rewritten =
                             rewrite_request_model(&raw_unfolded_body, &fallback_model);
                         let (_, raw_mapped) = maybe_append_free_suffix(
@@ -4577,8 +4604,24 @@ async fn forward(
                             &fallback_model,
                             raw_rewritten,
                         );
+                        let (raw_mapped, raw_notes_ok) = match crate::agents_md::replace(
+                            &raw_mapped,
+                            note_format,
+                            previous_notes.as_deref(),
+                            next_notes.as_deref(),
+                        ) {
+                            Some(body) => (body, true),
+                            None => (raw_mapped, false),
+                        };
+                        current_notes = if base_notes_ok && raw_notes_ok {
+                            next_notes
+                        } else {
+                            previous_notes
+                        };
+                        base_body = mapped_b;
                         raw_unfolded_body = raw_mapped;
-                        req_body = rebridge_body(bridge_mode, &mapped_b, &sent_model);
+                        sent_model = mapped_m;
+                        req_body = rebridge_body(bridge_mode, &base_body, &sent_model);
                         continue;
                     }
 

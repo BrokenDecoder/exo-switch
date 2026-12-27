@@ -918,6 +918,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn sampling_and_user_fields_cross_chat_and_messages() {
+        let body = json!({
+            "model": "claude-sonnet-5-5",
+            "input": "hello",
+            "temperature": 0.2,
+            "top_p": 0.9,
+            "user": "operator-1"
+        });
+        let encoded = body.to_string();
+        let chat: Value = serde_json::from_slice(
+            &crate::features::responses_to_chat_completions(encoded.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(chat["temperature"], 0.2);
+        assert_eq!(chat["top_p"], 0.9);
+        assert_eq!(chat["user"], "operator-1");
+
+        let messages: Value = serde_json::from_slice(
+            &crate::features::responses_to_anthropic_messages(encoded.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(messages["temperature"], 0.2);
+        assert_eq!(messages["top_p"], 0.9);
+        assert_eq!(messages["metadata"]["user_id"], "operator-1");
+    }
+
+    #[test]
     fn schema_and_named_serial_tool_survive_all_adapters() {
         let mut request = messages_request();
         request["tool_choice"] =

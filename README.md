@@ -41,7 +41,6 @@ First launch opens **Setup** with artwork suppressed. Choose **Hide mascot and d
 - **Bring providers from 9Router or OmniRoute.** Choose a 9Router database JSON export or an OmniRoute legacy settings JSON export. Setup previews custom OpenAI Chat, Responses and Anthropic nodes, matches active API keys by node ID, and reports skipped nodes and unmapped accounts. Confirm to save. Existing provider IDs are preserved. Built-in services, OAuth sessions, client-facing gateway keys, combos and usage history are excluded.
 - **Connect session accounts.** Choose Codex `auth.json`, Claude Code credentials JSON containing `claudeAiOauth.accessToken`, or enter an access token and select its service. Tokens stay in memory and go to the corresponding fixed official endpoint with redirects disabled. Reimport after expiry or restart. Codex requires streaming Responses. Select **Allow rotation** to use additional imported accounts. For a self-hosted subscription gateway, choose **Local sub2api** in the provider drawer and enter a key issued by your gateway. Select the protocol exposed by the gateway group.
 
-
 ## Routing and workspace tools
 
 | Control | Behavior |

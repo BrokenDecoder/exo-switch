@@ -115,7 +115,43 @@ pub fn inject(body: &[u8], format: WireFormat, notes: &str) -> Option<Bytes> {
     }
     let mut value: Value = serde_json::from_slice(body).ok()?;
     let fields = value.as_object_mut()?;
-    let placed = match format {
+    prepend(fields, format, notes)
+        .then(|| serde_json::to_vec(&value).ok())
+        .flatten()
+        .map(Bytes::from)
+}
+
+/// Replaces an already-injected note block in place. A model fallback can
+/// therefore swap provider/model notes without discarding a body that Silent
+/// Compaction has folded, and a blank `next` removes the old block.
+pub fn replace(
+    body: &[u8],
+    format: WireFormat,
+    previous: Option<&str>,
+    next: Option<&str>,
+) -> Option<Bytes> {
+    let previous = previous.map(str::trim).filter(|text| !text.is_empty());
+    let next = next.map(str::trim).filter(|text| !text.is_empty());
+    if previous.is_none() && next.is_none() {
+        return Some(Bytes::copy_from_slice(body));
+    }
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    let fields = value.as_object_mut()?;
+    if let Some(previous) = previous {
+        if !remove(fields, format, previous) {
+            return None;
+        }
+    }
+    if let Some(next) = next {
+        if !prepend(fields, format, next) {
+            return None;
+        }
+    }
+    serde_json::to_vec(&value).ok().map(Bytes::from)
+}
+
+fn prepend(fields: &mut Map<String, Value>, format: WireFormat, notes: &str) -> bool {
+    match format {
         // Harnesses put AGENTS.md in `input`; `instructions` always reads first.
         WireFormat::Responses => prepend_instructions(fields, notes),
         WireFormat::ChatCompletions => prepend_system_message(fields, notes),
@@ -127,19 +163,178 @@ pub fn inject(body: &[u8], format: WireFormat, notes: &str) -> Option<Bytes> {
                 "systemInstruction"
             };
             let system = fields.entry(key).or_insert_with(|| json!({"parts": []}));
-            let parts = system
-                .as_object_mut()?
-                .entry("parts")
-                .or_insert_with(|| json!([]));
-            parts.as_array_mut()?.insert(0, json!({"text": notes}));
+            let Some(system) = system.as_object_mut() else {
+                return false;
+            };
+            let parts = system.entry("parts").or_insert_with(|| json!([]));
+            let Some(parts) = parts.as_array_mut() else {
+                return false;
+            };
+            parts.insert(0, json!({"text": notes}));
             true
         }
         WireFormat::Other => false,
+    }
+}
+
+fn remove(fields: &mut Map<String, Value>, format: WireFormat, notes: &str) -> bool {
+    match format {
+        WireFormat::Responses => remove_string_note(fields, "instructions", notes),
+        WireFormat::ChatCompletions => remove_chat_notes(fields, notes),
+        WireFormat::AnthropicMessages => remove_anthropic_notes(fields, notes),
+        WireFormat::Gemini => remove_gemini_notes(fields, notes),
+        WireFormat::Other => false,
+    }
+}
+
+fn remove_string_note(fields: &mut Map<String, Value>, key: &str, notes: &str) -> bool {
+    let Some(current) = fields.get(key).and_then(Value::as_str).map(str::to_owned) else {
+        return false;
     };
-    placed
-        .then(|| serde_json::to_vec(&value).ok())
-        .flatten()
-        .map(Bytes::from)
+    let replacement = if current == notes {
+        None
+    } else if let Some(rest) = current
+        .strip_prefix(notes)
+        .and_then(|rest| rest.strip_prefix("\n\n"))
+    {
+        (!rest.is_empty()).then(|| rest.to_owned())
+    } else {
+        return false;
+    };
+    match replacement {
+        Some(text) => {
+            fields.insert(key.to_owned(), Value::String(text));
+        }
+        None => {
+            fields.remove(key);
+        }
+    }
+    true
+}
+
+fn remove_chat_notes(fields: &mut Map<String, Value>, notes: &str) -> bool {
+    let Some(messages) = fields.get_mut("messages").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let remove_message = {
+        let Some(first) = messages.first_mut() else {
+            return false;
+        };
+        if !matches!(
+            first.get("role").and_then(Value::as_str),
+            Some("system" | "developer")
+        ) {
+            return false;
+        }
+        match first.get_mut("content") {
+            Some(Value::String(current)) if current == notes => true,
+            Some(Value::String(current)) => {
+                let Some(rest) = current
+                    .strip_prefix(notes)
+                    .and_then(|rest| rest.strip_prefix("\n\n"))
+                else {
+                    return false;
+                };
+                if rest.is_empty() {
+                    true
+                } else {
+                    *current = rest.to_owned();
+                    false
+                }
+            }
+            Some(Value::Array(parts)) => {
+                let matches = parts
+                    .first()
+                    .and_then(|part| part.get("text"))
+                    .and_then(Value::as_str)
+                    == Some(notes);
+                if !matches {
+                    return false;
+                }
+                parts.remove(0);
+                parts.is_empty()
+            }
+            _ => return false,
+        }
+    };
+    if remove_message {
+        messages.remove(0);
+    }
+    true
+}
+
+fn remove_anthropic_notes(fields: &mut Map<String, Value>, notes: &str) -> bool {
+    let remove_field = {
+        let Some(system) = fields.get_mut("system") else {
+            return false;
+        };
+        match system {
+            Value::String(current) if current == notes => true,
+            Value::String(current) => {
+                let Some(rest) = current
+                    .strip_prefix(notes)
+                    .and_then(|rest| rest.strip_prefix("\n\n"))
+                else {
+                    return false;
+                };
+                if rest.is_empty() {
+                    true
+                } else {
+                    *current = rest.to_owned();
+                    false
+                }
+            }
+            Value::Array(blocks) => {
+                let matches = blocks
+                    .first()
+                    .and_then(|block| block.get("text"))
+                    .and_then(Value::as_str)
+                    == Some(notes);
+                if !matches {
+                    return false;
+                }
+                blocks.remove(0);
+                blocks.is_empty()
+            }
+            _ => return false,
+        }
+    };
+    if remove_field {
+        fields.remove("system");
+    }
+    true
+}
+
+fn remove_gemini_notes(fields: &mut Map<String, Value>, notes: &str) -> bool {
+    let key = if fields.contains_key("system_instruction") {
+        "system_instruction"
+    } else {
+        "systemInstruction"
+    };
+    let remove_field = {
+        let Some(parts) = fields
+            .get_mut(key)
+            .and_then(Value::as_object_mut)
+            .and_then(|system| system.get_mut("parts"))
+            .and_then(Value::as_array_mut)
+        else {
+            return false;
+        };
+        let matches = parts
+            .first()
+            .and_then(|part| part.get("text"))
+            .and_then(Value::as_str)
+            == Some(notes);
+        if !matches {
+            return false;
+        }
+        parts.remove(0);
+        parts.is_empty()
+    };
+    if remove_field {
+        fields.remove(key);
+    }
+    true
 }
 
 fn prepend_instructions(fields: &mut Map<String, Value>, notes: &str) -> bool {
@@ -225,6 +420,12 @@ pub fn set_note(
         entry.agents_md = text;
         return Ok(set);
     };
+    if model.len() > 160 || model.chars().any(char::is_control) {
+        return Err(
+            "Model IDs must be at most 160 characters and cannot contain control characters."
+                .into(),
+        );
+    }
     // A note keeps the id it was first written under when only the case differs.
     let known = entry
         .model_agents_md
@@ -491,6 +692,40 @@ mod tests {
     }
 
     #[test]
+    fn replacing_notes_preserves_the_body_and_can_clear_them() {
+        let cases = [
+            (
+                WireFormat::Responses,
+                json!({"instructions": "harness", "input": "folded history"}),
+            ),
+            (
+                WireFormat::ChatCompletions,
+                json!({"messages": [{"role": "system", "content": "harness"},
+                    {"role": "user", "content": "hi"}]}),
+            ),
+            (WireFormat::AnthropicMessages, json!({"system": "harness"})),
+            (
+                WireFormat::Gemini,
+                json!({"systemInstruction": {"parts": [{"text": "harness"}]}}),
+            ),
+        ];
+        for (format, value) in cases {
+            let original = serde_json::to_vec(&value).unwrap();
+            let injected = inject(&original, format, "OLD").unwrap();
+            assert!(String::from_utf8_lossy(&injected).contains("OLD"));
+            let replaced = replace(&injected, format, Some("OLD"), Some("NEW")).unwrap();
+            let text = String::from_utf8_lossy(&replaced);
+            assert!(text.contains("NEW") && !text.contains("OLD"));
+            let cleared = replace(&replaced, format, Some("NEW"), None).unwrap();
+            let text = String::from_utf8_lossy(&cleared);
+            assert!(!text.contains("NEW") && text.contains("harness"));
+            if format == WireFormat::Responses {
+                assert!(text.contains("folded history"));
+            }
+        }
+    }
+
+    #[test]
     fn subpaths_pick_their_format() {
         // The proxy hands over the part after `/v1/`.
         assert_eq!(WireFormat::from_subpath("responses"), WireFormat::Responses);
@@ -511,6 +746,8 @@ mod tests {
         let mut p = provider("", &[]);
         assert!(set_note(&mut p, None, "  Relay notes. ").unwrap());
         assert_eq!(p.agents_md, "Relay notes.");
+        assert!(set_note(&mut p, Some(&"x".repeat(161)), "note").is_err());
+        assert!(set_note(&mut p, Some("bad\nmodel"), "note").is_err());
         assert!(set_note(&mut p, Some("GPT-5.4"), "a").unwrap());
         // The same model, spelled differently, is the same note.
         assert!(set_note(&mut p, Some("gpt-5.4"), "b").unwrap());

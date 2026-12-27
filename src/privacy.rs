@@ -279,6 +279,9 @@ impl Guard {
             "tools",
             "output",
             "arguments",
+            "metadata",
+            "user",
+            "user_id",
         ] {
             if let Some(field) = fields.get_mut(name) {
                 self.mask(field)
@@ -307,8 +310,20 @@ impl Guard {
 
     fn file_fields(name: &str) -> &'static [&'static str] {
         match name {
-            "Write" | "write_file" | "write" => &["content", "text"],
-            "Edit" | "edit_file" | "replace" => &["old_string", "new_string", "oldText", "newText"],
+            "Write" | "write_file" | "write" | "create_file" | "write_to_file" => {
+                &["content", "text", "file_text"]
+            }
+            "Edit" | "edit_file" | "replace" | "replace_in_file" | "str_replace_editor" => &[
+                "content",
+                "text",
+                "file_text",
+                "old_string",
+                "new_string",
+                "oldText",
+                "newText",
+                "old_str",
+                "new_str",
+            ],
             _ => &[],
         }
     }
@@ -1034,6 +1049,26 @@ mod tests {
     }
 
     #[test]
+    fn masks_common_metadata_and_user_fields_too() {
+        let mut guard = enabled();
+        let body = guard
+            .protect(Bytes::from(
+                serde_json::json!({
+                    "input": "hello",
+                    "metadata": {"email": "owner@example.test"},
+                    "user": "visitor@example.test",
+                    "user_id": "visitor@example.test"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("owner@example.test"));
+        assert!(!text.contains("visitor@example.test"));
+        assert_eq!(guard.hits, 3);
+    }
+
+    #[test]
     fn masks_secret_and_keeps_tool_arguments_masked() {
         let secret = "Bearer synthetic-test-only";
         let mut guard = enabled();
@@ -1047,6 +1082,32 @@ mod tests {
         let mut tool = serde_json::json!({"type":"function_call","arguments":marker});
         guard.display(&mut tool);
         assert_eq!(tool["arguments"], marker);
+    }
+
+    #[test]
+    fn common_editor_tool_payloads_restore_but_paths_stay_masked() {
+        let secret = "owner@example.test";
+        let mut guard = enabled();
+        guard
+            .protect(Bytes::from(format!(
+                r#"{{"input":"write this to {secret}"}}"#
+            )))
+            .unwrap();
+        let marker = guard.markers[secret].clone();
+        let mut call = serde_json::json!({
+            "type": "tool_use",
+            "name": "str_replace_editor",
+            "input": {
+                "command": "str_replace",
+                "path": marker,
+                "old_str": marker,
+                "new_str": marker
+            }
+        });
+        guard.display(&mut call);
+        assert_eq!(call["input"]["path"], marker);
+        assert_eq!(call["input"]["old_str"], secret);
+        assert_eq!(call["input"]["new_str"], secret);
     }
 
     #[tokio::test]

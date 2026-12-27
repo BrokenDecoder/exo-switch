@@ -7,6 +7,7 @@
 - Edit additional harness workspaces, resolve local marketplace entries, and configure a local sub2api gateway.
 - Configure redaction categories, tool handling, Stealth key pinning and activation probes.
 - Carry JSON output schemas, tool choices and supported image parts across protocol bridges.
+- Preserve route notes through Silent Compaction and model fallbacks, carry sampling/user metadata across adapters, and cover metadata, user IDs and common editor tool payloads in Privacy Guard.
 
 ## v2.0.4 | 2026-12-26 | Silent Compaction & Long-Session Reliability
 
