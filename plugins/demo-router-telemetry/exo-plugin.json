@@ -27,7 +27,7 @@
     }
   ],
   "commands": {
-    "windows": ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "plugin.ps1"],
+    "windows": ["cmd.exe", "/d", "/c", "plugin.cmd"],
     "linux": ["sh", "plugin.sh"],
     "macos": ["sh", "plugin.sh"]
   },

@@ -9,7 +9,7 @@
 - Carry JSON output schemas, tool choices and supported image parts across protocol bridges.
 - Preserve route notes through Silent Compaction and model fallbacks, carry sampling/user metadata across adapters, and cover metadata, user IDs and common editor tool payloads in Privacy Guard.
 - Add local `web2api` alongside the existing `sub2api` provider preset and document their default local ports/protocol choices.
-- Add opt-in local plugins with deterministic regex routes, JSONL provider telemetry, explicit harness/app actions, a reference plugin and docs.
+- Add opt-in local plugins with deterministic regex routes, JSONL provider telemetry, explicit harness/provider/app actions, a `provider.quota` bridge for session OAuth accounts, a native-first harness themer demo (native Codex/OpenCode config, Claude Desktop injection/patch fallback), an OAuth quota viewer demo (Codex/Anthropic usage) and detailed docs.
 - Add an opt-in External Cache for exact repeated responses with TTL/entry limits, streaming capture, Privacy Guard bypass and local status/clear controls.
 - Expand Decacher into prompt-key, session-affinity, prompt-nonce and aggressive modes with per-provider overrides.
 

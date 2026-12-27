@@ -1,25 +1,25 @@
 # Local plugins
 
 Exo Switch plugins are local, opt-in extension folders. They can route
-inference deterministically, record provider telemetry, and expose explicit
-actions for harness or app integrations. The plugin layer is loaded from
+inference deterministically, record provider telemetry, expose explicit
+actions for harness, provider or app integrations, and receive imported OAuth
+accounts for provider-scoped quota actions. The plugin layer is loaded from
 `~/ExoProxy/plugins/` and is **disabled by default**.
 
 ## Folder layout
 
 ```text
 ~/ExoProxy/plugins/
-  demo-router-telemetry/
-    exo-plugin.json
-    plugin.ps1       # Windows action command
-    plugin.sh        # Linux/macOS action command
-    README.md
+  demo-router-telemetry/     # routing + telemetry + action sample (cmd/sh; optional .ps1)
+  harness-themer/            # native-first themer demo (Codex, OpenCode, Claude Desktop)
+  oauth-quota/               # provider.quota demo (Codex + Anthropic OAuth usage)
 ```
 
-Copy the checked-in [`plugins/demo-router-telemetry`](../plugins/demo-router-telemetry)
-folder into `~/ExoProxy/plugins/`, open **Wiring & Engine → Plugins**, enable
-the master switch, and click **Reload catalog**. A malformed manifest is shown
-as a catalog error and is not loaded.
+Copy a checked-in sample folder from `plugins/` into `~/ExoProxy/plugins/`, open
+**Wiring & Engine → Plugins**, enable the master switch, and click **Reload
+catalog**. A malformed manifest is shown as a catalog error and is not loaded.
+The `harness-themer` and `oauth-quota` demos use dependency-free Node.js
+scripts; see their READMEs for runtime requirements.
 
 ## Manifest
 
@@ -31,7 +31,7 @@ grow, but the fields below are validated:
 | `slug` | Stable identifier, 1–64 characters: letters, digits, `-`, `_`. Must start with a letter or digit. |
 | `name` | Display name, required, at most 120 bytes. |
 | `version`, `author`, `description` | Optional metadata (bounded lengths). |
-| `capabilities` | Subset of `provider.route`, `provider.observe`, `actions`. Capabilities are advisory: the host only invokes declared hooks. |
+| `capabilities` | Subset of `provider.route`, `provider.observe`, `provider.quota`, `actions`. Capabilities are advisory: the host only invokes declared hooks, except that `provider.quota` controls whether `context.oauth_accounts` is attached to provider-scoped actions (see below). |
 | `routes` | Ordered deterministic route rules for `provider.route`. |
 | `actions` | Explicit user-triggered commands for `actions`. |
 | `commands` | Platform command arrays: `windows`, `linux`, `macos`. Each is an argv array, not a shell string. Commands run with the plugin folder as cwd. |
@@ -106,10 +106,51 @@ over 1 MiB fails the action. The process receives a minimal environment
 API keys. It still runs with the user's filesystem permissions and can read
 files; only install plugins you trust.
 
-Actions are the extension point for harness work such as Claude Desktop
-theming or redirecting Claude Desktop to standalone Claude Code, and for app
-work such as additional model-test checks. Keep destructive harness changes
-explicit, backed up by the action, and gated by a preview in the plugin UI.
+Actions are the extension point for harness work such as theming Codex,
+OpenCode or Claude Desktop, or redirecting Claude Desktop to standalone Claude
+Code; for provider work such as usage/quota viewers; and for app work such as
+additional model-test checks. Keep destructive harness changes explicit,
+backed up by the action, and gated by a preview in the plugin UI.
+
+**Native first:** harness actions should prefer the harness's own configuration
+whenever it exposes the option (for example Codex `[tui]` + custom `.tmTheme`,
+OpenCode `cli.json` + theme JSON). Use probes and style injection only when the
+harness has no native surface for that option — Claude Desktop is the example
+included here. Report which fields were applied natively and which were
+unsupported instead of silently faking them.
+
+### Provider-scoped actions and `provider.quota`
+
+Actions may declare `"scope": "app" | "harness" | "provider"` (empty defaults to
+`app`). When a plugin declares the `provider.quota` capability **and** the
+selected action has `"scope": "provider"`, the host adds the current session's
+imported OAuth accounts to the action payload:
+
+```json
+{
+  "context": {
+    "app_version": "2.0.4",
+    "platform": "windows",
+    "provider_ids": ["codex-session", "anthropic-session"],
+    "oauth_accounts": [
+      { "provider": "codex-session", "slot": "3f9d...", "account_id": "acct_...", "access_token": "<session-only>" },
+      { "provider": "anthropic-session", "slot": "7a1c...", "access_token": "<session-only>" }
+    ]
+  }
+}
+```
+
+- Only `codex-session` and `anthropic-session` OAuth imports are included;
+  API-key imports (`openai-session`) and normal providers are never included.
+- `oauth_accounts` is attached only to provider-scoped actions of plugins that
+  declare `provider.quota`; app/harness-scoped actions never receive tokens.
+- Tokens are written to the reviewed command's **stdin** only — never to its
+  environment, state files, trace log or dashboard state.
+- Refresh tokens are never retained by Exo Switch and are never passed.
+- The plugin command is still a local process with the user's permissions.
+  Only enable plugins you have reviewed; `provider.quota` is not a sandbox.
+- Actions receive the imported accounts of the current Exo Switch run; session
+  imports are memory-only and must be re-imported after restarting Exo Switch.
 
 ## Local API
 
@@ -137,12 +178,82 @@ capability.
   telemetry.
 - Capability manifests are not a sandbox. A local command can access files as
   the current user; review source before enabling it.
+- `provider.quota` actions receive imported session OAuth access tokens on
+  stdin. Install such plugins only from sources you trust, and keep their
+  output free of token values.
 - Route rules are intentionally small and deterministic. They do not evaluate
   arbitrary code or inspect prompt contents.
 - Plugin changes take effect after **Reload catalog** or an app restart.
 
-## Reference sample
+## Included sample plugins
+
+Three checked-in samples demonstrate the three extension surfaces. Each has its
+own detailed README with installation, input reference, examples and
+troubleshooting.
+
+### Routing + telemetry + actions: `demo-router-telemetry`
 
 [`plugins/demo-router-telemetry`](../plugins/demo-router-telemetry) provides a
-working route rule, host-written telemetry, two explicit actions and Windows/
-Unix command examples. Its README includes a three-step installation guide.
+working `provider.route` rule (`demo-route/<provider>/<model>`), host-written
+`provider.observe` JSONL telemetry, two explicit actions and Windows/Unix
+command examples. It is the smallest starting point for a provider-routing
+plugin.
+
+### Native-first harness theming: `harness-themer`
+
+[`plugins/harness-themer`](../plugins/harness-themer) applies one theme/layout
+request across three harnesses, using **native configuration whenever the
+harness exposes it** and falling back to injection only for Claude Desktop:
+
+| Harness | Method | Native surface |
+| --- | --- | --- |
+| Codex CLI/TUI | `native-config` | `$CODEX_HOME/themes/<name>.tmTheme` + `[tui]` keys in `config.toml` (`theme`, `max_conversation_width`, `sidebar_width_percent`, `animations`, `effects.*`, `status_line_use_colors`) |
+| OpenCode TUI | `native-config` | `<configDir>/themes/<name>.json` (OpenCode `theme.json` schema) + `cli.json` (`theme`, `prompt.max_height/max_width`, `diff_style`, `scroll_speed`, `scroll_acceleration.enabled`, `mouse`) |
+| Claude Desktop | `style-injection` (live DevTools port) or `patched-config` (ASAR-patched copy) | No native appearance config: injects `--cds-*` CSS variables (foreground, main/sidebar/panel/popover/user-message backgrounds, accent/clay/orange ramp, borders, border thickness, corner radius, selection) or writes `resources/claude-desktop-patch.json` + runtime hook |
+
+The plugin reports per-harness `applied` and `unsupported` fields so native
+limitations stay visible (for example, Codex and OpenCode are terminal UIs and
+leave cell borders/margins/radius to the terminal emulator). It edits
+`[tui]` keys in place with comments preserved, refuses inline/dotted TOML
+shapes it cannot safely rewrite, requires strict JSON for `cli.json`, records
+previous values for `reset`, and backs up the first files it changes under its
+state directory. `preview` is a side-effect-free dry run; pass `includeCss: true`
+to receive the generated Claude Desktop CSS. Live Claude theming launches or
+attaches to Claude Desktop with a loopback DevTools port (`launch: true` is
+required to start the app; default is attach-only) and runs a detached watcher
+that re-injects after reloads until `reset` or about two minutes after Claude
+closes. Patched mode requires a copy whose `app.asar` launcher already loads
+`resources/claude-desktop-patch.js` (the same hook as the `D:\newharness`
+`build-instance.py` builder).
+
+See [`plugins/harness-themer/README.md`](../plugins/harness-themer/README.md)
+for the full theme/layout field reference, capability matrix, examples, state
+layout and troubleshooting.
+
+### Provider quota action: `oauth-quota`
+
+[`plugins/oauth-quota`](../plugins/oauth-quota) declares `provider.quota` and a
+provider-scoped `quota` action. It queries the same official usage endpoints
+the Codex and Claude Code CLIs use:
+
+- **Codex OAuth:** `GET https://chatgpt.com/backend-api/wham/usage` with
+  `Authorization: Bearer <token>`, `chatgpt-account-id` and `User-Agent:
+  codex-cli`.
+- **Anthropic OAuth:** `GET https://api.anthropic.com/api/oauth/usage` with
+  `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20` and a
+  Claude Code style user agent.
+
+It accepts the host-supplied `context.oauth_accounts` (imported session
+accounts), explicit `accounts`/`authFiles`, or the default local files
+(`$CODEX_HOME/auth.json`, `~/.claude/.credentials.json`). Results are
+normalized to `{ provider, slot, accountId, source, windows:
+[{ id, name, usedPercent, resetsAt }], ... }` with Codex plan/credits and
+additional limits and Anthropic `extra_usage` when present. `dryRun: true`
+returns the account/request plan without network calls or tokens. Tokens are
+used only against the two fixed HTTPS endpoints with redirects disabled,
+never printed, and redacted from error text. It does not refresh tokens or
+consume reset credits.
+
+See [`plugins/oauth-quota/README.md`](../plugins/oauth-quota/README.md) for the
+input reference, endpoint mappings, example output, security notes and
+troubleshooting.

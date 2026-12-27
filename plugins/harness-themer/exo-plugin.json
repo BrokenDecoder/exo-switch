@@ -1,0 +1,46 @@
+{
+  "slug": "harness-themer",
+  "name": "Harness Themer (demo)",
+  "version": "1.1.0",
+  "description": "Sample harness plugin: one theme/layout request applied through native harness configuration (Codex .tmTheme + [tui], OpenCode theme JSON + cli.json), with style injection or patched config only for Claude Desktop.",
+  "author": "Exo Switch contributors",
+  "capabilities": ["actions"],
+  "actions": [
+    {
+      "id": "apply",
+      "name": "Apply theme & layout",
+      "description": "Applies the theme and optional layout options to the selected harnesses. Defaults to detected Codex/OpenCode; name \"claude-desktop\" or \"all\" to include Claude Desktop (live injection needs launch:true or an existing loopback DevTools port).",
+      "scope": "harness"
+    },
+    {
+      "id": "status",
+      "name": "Theme status",
+      "description": "Reports each harness's config paths, selected theme, managed theme file, native layout values and the Claude Desktop watcher/patched state.",
+      "scope": "harness"
+    },
+    {
+      "id": "reset",
+      "name": "Reset theme & layout",
+      "description": "Restores the previous native config keys and removes generated theme files; stops the Claude Desktop watcher and removes its style or disables the patched theme.",
+      "scope": "harness"
+    },
+    {
+      "id": "preview",
+      "name": "Preview plan",
+      "description": "Dry run: returns the normalized theme/layout, per-harness capability mapping, planned files and keys. Pass includeCss:true to also return the generated Claude Desktop CSS.",
+      "scope": "app"
+    },
+    {
+      "id": "explain",
+      "name": "Explain themer",
+      "description": "Returns field reference, per-harness native/vs-injected capabilities, targeting rules, examples and detection results.",
+      "scope": "app"
+    }
+  ],
+  "commands": {
+    "windows": ["node", "themer.mjs"],
+    "linux": ["node", "themer.mjs"],
+    "macos": ["node", "themer.mjs"]
+  },
+  "timeout_ms": 15000
+}

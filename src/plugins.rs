@@ -31,6 +31,9 @@ use tokio::{
 pub const CAP_ROUTE: &str = "provider.route";
 pub const CAP_OBSERVE: &str = "provider.observe";
 pub const CAP_ACTIONS: &str = "actions";
+/// Lets a provider-scoped action receive the current session's imported OAuth
+/// accounts (`context.oauth_accounts`) on stdin. Tokens never go to env/logs.
+pub const CAP_QUOTA: &str = "provider.quota";
 
 const MANIFEST: &str = "exo-plugin.json";
 const MAX_MANIFEST: u64 = 128 * 1024;
@@ -520,19 +523,7 @@ pub async fn run_action(state: Arc<AppState>, req: ActionReq) -> Result<Value, S
     if argv.is_empty() {
         return Err("This plugin has no command for the current platform.".into());
     }
-    let mut provider_ids: Vec<String> = cfg.providers.keys().cloned().collect();
-    provider_ids.sort();
-    let payload = json!({
-        "hook": "action",
-        "slug": plugin.manifest.slug,
-        "action": action.id,
-        "input": req.input,
-        "context": {
-            "app_version": env!("CARGO_PKG_VERSION"),
-            "platform": std::env::consts::OS,
-            "provider_ids": provider_ids,
-        }
-    });
+    let payload = action_payload(&cfg, &plugin, &action, req.input);
     let value = run_command(
         &plugin.dir,
         &plugin.manifest.slug,
@@ -542,6 +533,36 @@ pub async fn run_action(state: Arc<AppState>, req: ActionReq) -> Result<Value, S
     )
     .await?;
     Ok(value)
+}
+
+/// Build the stdin payload for one explicit action.
+///
+/// `context.oauth_accounts` is added only when the plugin declares
+/// `provider.quota` and the selected action is scoped to a provider. That keeps
+/// imported session tokens away from ordinary app/harness actions.
+fn action_payload(
+    cfg: &ProxyConfig,
+    plugin: &LoadedPlugin,
+    action: &ActionDecl,
+    input: Value,
+) -> Value {
+    let mut provider_ids: Vec<String> = cfg.providers.keys().cloned().collect();
+    provider_ids.sort();
+    let mut context = json!({
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "provider_ids": provider_ids,
+    });
+    if plugin.manifest.capabilities.iter().any(|c| c == CAP_QUOTA) && action.scope == "provider" {
+        context["oauth_accounts"] = json!(cfg.sessions.oauth_accounts());
+    }
+    json!({
+        "hook": "action",
+        "slug": plugin.manifest.slug,
+        "action": action.id,
+        "input": input,
+        "context": context,
+    })
 }
 
 /// Append a small telemetry record to every enabled `provider.observe` plugin.
@@ -785,14 +806,14 @@ mod tests {
             .expect("sample plugin should load");
         assert!(sample.manifest.capabilities.iter().any(|c| c == CAP_ROUTE));
         let dir = sample.dir.clone();
-        let argv: Vec<String> = if cfg!(target_os = "windows") {
-            vec![
-                "powershell".into(), "-NoProfile".into(), "-NonInteractive".into(),
-                "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), "plugin.ps1".into(),
-            ]
-        } else {
-            vec!["sh".into(), "plugin.sh".into()]
-        };
+        let argv: Vec<String> = sample
+            .manifest
+            .commands
+            .current()
+            .iter()
+            .cloned()
+            .collect();
+        assert!(!argv.is_empty(), "sample plugin needs a command for this OS");
         let result = run_command(
             &dir,
             "demo-router-telemetry",
@@ -803,5 +824,125 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result["ok"], true);
+    }
+
+    fn find_node() -> Option<PathBuf> {
+        if let Some(path) = std::env::var_os("EXO_TEST_NODE") {
+            let candidate = PathBuf::from(path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Ok(output) = std::process::Command::new("node").arg("--version").output() {
+            if output.status.success() {
+                return Some(PathBuf::from("node"));
+            }
+        }
+        #[cfg(windows)]
+        {
+            if let Some(pf) = std::env::var_os("ProgramFiles") {
+                let apps = PathBuf::from(pf).join("WindowsApps");
+                if let Ok(entries) = std::fs::read_dir(&apps) {
+                    let mut candidates: Vec<PathBuf> = entries
+                        .flatten()
+                        .filter(|entry| entry.file_name().to_string_lossy().starts_with("OpenAI.CodexPrimaryRuntime."))
+                        .map(|entry| entry.path().join("dependencies").join("node").join("bin").join("node.exe"))
+                        .filter(|path| path.is_file())
+                        .collect();
+                    candidates.sort();
+                    if let Some(found) = candidates.pop() {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn test_plugin_with_action(slug: &str, caps: &[&str], scope: &str) -> (LoadedPlugin, ActionDecl) {
+        let plugin = manifest(
+            Path::new("."),
+            &format!(
+                r#"{{"slug":"{slug}","name":"Test","capabilities":{caps:?},"actions":[{{"id":"run","name":"Run","scope":"{scope}"}}]}}"#
+            ),
+        );
+        let action = plugin.manifest.actions.iter().find(|a| a.id == "run").cloned().unwrap();
+        (plugin, action)
+    }
+
+    #[test]
+    fn oauth_accounts_only_attach_to_provider_quota_actions() {
+        let mut cfg = ProxyConfig::default();
+        cfg.providers.clear();
+        cfg.sessions.test_insert(crate::auth_import::CODEX, "slot-codex", "synthetic-codex-token", Some("acct-1"));
+        cfg.sessions.test_insert(crate::auth_import::ANTHROPIC, "slot-claude", "synthetic-claude-token", None);
+        cfg.sessions.test_insert("openai-session", "slot-api", "synthetic-api-key", None);
+
+        let (plugin, provider_action) = test_plugin_with_action("quota-demo", &[CAP_ACTIONS, CAP_QUOTA], "provider");
+        let payload = action_payload(&cfg, &plugin, &provider_action, json!({"dryRun": true}));
+        let accounts = payload["context"]["oauth_accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert!(accounts.iter().any(|a| {
+            a["provider"] == "codex-session"
+                && a["slot"] == "slot-codex"
+                && a["account_id"] == "acct-1"
+                && a["access_token"] == "synthetic-codex-token"
+        }));
+        assert!(accounts.iter().any(|a| {
+            a["provider"] == "anthropic-session" && a["access_token"] == "synthetic-claude-token"
+        }));
+        assert!(accounts.iter().all(|a| a["provider"] != "openai-session"));
+
+        let (_, app_action) = test_plugin_with_action("quota-demo", &[CAP_ACTIONS, CAP_QUOTA], "app");
+        let app_payload = action_payload(&cfg, &plugin, &app_action, json!({}));
+        assert!(app_payload["context"].get("oauth_accounts").is_none());
+
+        let (plain_plugin, plain_action) = test_plugin_with_action("plain-demo", &[CAP_ACTIONS], "provider");
+        let plain_payload = action_payload(&cfg, &plain_plugin, &plain_action, json!({}));
+        assert!(plain_payload["context"].get("oauth_accounts").is_none());
+    }
+
+    #[test]
+    fn checked_in_harness_and_quota_demos_load() {
+        let repo_plugins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins");
+        let catalog = Catalog::load_from(&repo_plugins);
+        assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
+        for slug in ["demo-router-telemetry", "harness-themer", "oauth-quota"] {
+            let plugin = catalog
+                .plugins
+                .iter()
+                .find(|p| p.manifest.slug == slug)
+                .unwrap_or_else(|| panic!("{slug} should load"));
+            assert!(!plugin.manifest.actions.is_empty(), "{slug} needs actions");
+            assert!(!plugin.manifest.commands.current().is_empty(), "{slug} needs a command for this OS");
+        }
+        let quota = catalog.plugins.iter().find(|p| p.manifest.slug == "oauth-quota").unwrap();
+        assert!(quota.manifest.capabilities.iter().any(|c| c == CAP_QUOTA));
+        assert!(quota.manifest.actions.iter().any(|a| a.id == "quota" && a.scope == "provider"));
+        assert!(quota.manifest.actions.iter().any(|a| a.id == "explain" && a.scope == "app"));
+        let themer = catalog.plugins.iter().find(|p| p.manifest.slug == "harness-themer").unwrap();
+        assert!(themer.manifest.actions.iter().any(|a| a.id == "apply" && a.scope == "harness"));
+        assert!(themer.manifest.actions.iter().any(|a| a.id == "preview" && a.scope == "app"));
+    }
+
+    #[tokio::test]
+    async fn demo_node_plugin_suites_pass_when_node_is_available() {
+        let Some(node) = find_node() else {
+            eprintln!("node was not found; skipping the demo plugin Node test suites");
+            return;
+        };
+        let repo_plugins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins");
+        let node = node.to_string_lossy().into_owned();
+        let suites = [
+            repo_plugins.join("oauth-quota").join("quota.test.mjs"),
+            repo_plugins.join("harness-themer").join("themer.test.mjs"),
+        ];
+        for suite in suites {
+            let argv = vec![node.clone(), "--test".into(), suite.to_string_lossy().into_owned()];
+            let result = run_command(&repo_plugins, "demo-node-tests", &argv, json!({}), MAX_TIMEOUT_MS)
+                .await
+                .unwrap_or_else(|error| panic!("{suite:?}: {error}"));
+            assert_eq!(result["ok"], true, "{suite:?}: {result}");
+        }
     }
 }
