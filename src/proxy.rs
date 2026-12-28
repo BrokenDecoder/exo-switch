@@ -439,6 +439,10 @@ pub struct AppState {
     pub daily_buckets: Mutex<BTreeMap<String, DailyTokenBucket>>,
     pub usage_dirty: AtomicBool,
     pub usage_sync: UsageSyncStore,
+    pub plugins: Mutex<crate::plugins::Catalog>,
+    pub external_cache_hits: AtomicU64,
+    pub external_cache_misses: AtomicU64,
+    pub external_cache_writes: AtomicU64,
 }
 
 impl AppState {
@@ -524,6 +528,10 @@ impl AppState {
             daily_buckets: Mutex::new(daily_map),
             usage_dirty: AtomicBool::new(false),
             usage_sync: UsageSyncStore::new(),
+            plugins: Mutex::new(crate::plugins::Catalog::load()),
+            external_cache_hits: AtomicU64::new(0),
+            external_cache_misses: AtomicU64::new(0),
+            external_cache_writes: AtomicU64::new(0),
         })
     }
 
@@ -1392,28 +1400,6 @@ fn extract_model_from_reqwest_headers(headers: &reqwest::header::HeaderMap) -> S
         }
     }
     String::new()
-}
-
-/// Change routing affinity, not the prompt. Providers may still serve cache hits.
-fn fresh_cache_key(body: Bytes) -> Bytes {
-    let Ok(Value::Object(mut fields)) = serde_json::from_slice(&body) else {
-        return body;
-    };
-    fields.insert(
-        "prompt_cache_key".into(),
-        json!(format!("exo-{}", uuid::Uuid::new_v4())),
-    );
-    Bytes::from(Value::Object(fields).to_string())
-}
-
-#[test]
-fn decacher_replaces_only_the_cache_key() {
-    let req = Bytes::from_static(br#"{"input":"test","prompt_cache_key":"stable"}"#);
-    let run = || serde_json::from_slice::<Value>(&fresh_cache_key(req.clone())).unwrap();
-    let first = run();
-    assert_eq!(first["input"], "test");
-    assert_ne!(first["prompt_cache_key"], "stable");
-    assert_ne!(first["prompt_cache_key"], run()["prompt_cache_key"]);
 }
 
 fn rewrite_request_model(body: &Bytes, new_model: &str) -> Bytes {
@@ -2524,8 +2510,25 @@ async fn forward(
         }
     }
 
+    let plugin_route = if track_inference && !qualified {
+        crate::plugins::route(&state, &cfg_snap, &req_model_any, clean_sub)
+    } else {
+        None
+    };
+    if let Some(decision) = plugin_route.as_ref() {
+        if let Some(model) = decision.model.as_ref() {
+            if !is_gemini_path(clean_sub) {
+                body_bytes = rewrite_request_model(&body_bytes, model);
+            }
+            req_model_any = model.clone();
+        }
+    }
+    let routed_pid = plugin_route
+        .as_ref()
+        .map(|decision| decision.provider.as_str())
+        .or(synced_pid.as_deref());
     let Some((primary_pid, primary_entry, primary_name)) =
-        resolve_active_provider(&cfg_snap, synced_pid.as_deref())
+        resolve_active_provider(&cfg_snap, routed_pid)
     else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2547,10 +2550,8 @@ async fn forward(
         &state.client
     };
     if session.is_some()
-        && (!matches!(
-            clean_sub.trim_end_matches('/'),
-            "responses" | "chat/completions"
-        ) || (primary_pid == crate::auth_import::CODEX
+        && (!(matches!(clean_sub.trim_end_matches('/'), "responses" | "chat/completions")
+            || (primary_pid == crate::auth_import::ANTHROPIC && clean_sub == "messages")) || (primary_pid == crate::auth_import::CODEX
             && (!is_stream || clean_sub.trim_end_matches('/') != "responses")))
     {
         return (StatusCode::BAD_REQUEST, Json(json!({"error":{"message":"Session imports are for inference only. Codex OAuth requires streaming Responses."}}))).into_response();
@@ -2575,6 +2576,9 @@ async fn forward(
     } else {
         String::new()
     };
+    if track_inference {
+        crate::live::note_route(&primary_pid, &selected_model);
+    }
 
     if blocked(&req_model_any, &cfg_snap.blocked_models) {
         if !crate::anti_luna::is_luna_model(&req_model_any) {
@@ -2649,19 +2653,14 @@ async fn forward(
         }
     }
 
+    // Keep the pre-decache body for Silent Compaction's stable session key.
+    // Decacher itself is applied per candidate below so a provider override can
+    // select a different strategy (or opt out) without changing the key.
     let pre_decacher_body = if cfg_snap.decacher_enabled {
         Some(body_bytes.clone())
     } else {
         None
     };
-    if cfg_snap.decacher_enabled
-        && track_inference
-        && clean_sub
-            .trim_end_matches('/')
-            .eq_ignore_ascii_case("responses")
-    {
-        body_bytes = fresh_cache_key(body_bytes);
-    }
 
     let req_started = Instant::now();
     let rec_id = if track_inference {
@@ -2748,6 +2747,37 @@ async fn forward(
         } else {
             (selected_model.clone(), shaped_raw.clone())
         };
+        let note_format = crate::agents_md::WireFormat::from_subpath(clean_sub);
+        let decache_mode = crate::decache::effective_mode(&cfg_snap, entry);
+        let decache = (decache_mode != crate::decache::Mode::Off).then(crate::decache::Fresh::new);
+        if let Some(fresh) = decache.as_ref() {
+            let decache_format = if clean_sub
+                .trim_end_matches('/')
+                .to_ascii_lowercase()
+                .starts_with("responses")
+            {
+                crate::agents_md::WireFormat::Responses
+            } else {
+                note_format
+            };
+            req_body = crate::decache::apply_body(req_body, decache_format, decache_mode, fresh);
+        }
+        let note_for = |requested: &str, sent: &str| -> Option<String> {
+            if !track_inference {
+                return None;
+            }
+            crate::agents_md::compose(entry, requested, sent).map(|notes| {
+                crate::privacy::Guard::from_config(&cfg_snap).protect_note(notes.text)
+            })
+        };
+        let mut current_notes = note_for(&selected_model, &sent_model);
+        if let Some(text) = current_notes.as_deref() {
+            if let Some(updated) = crate::agents_md::inject(&req_body, note_format, text) {
+                req_body = updated;
+            } else {
+                current_notes = None;
+            }
+        }
         let mut base_body = req_body.clone();
         let mut raw_unfolded_body = base_body.clone();
         let sf_mode = crate::session_filter::FilterMode::resolve(
@@ -2774,7 +2804,7 @@ async fn forward(
                 cfg_snap.turn_limit_max,
                 cfg_snap.turn_limit_keep_recent,
                 cfg_snap.session_rotate_after,
-                cfg_snap.decacher_enabled,
+                decache_mode.rotates_prompt_key(),
             );
             base_body = pf.body;
             req_body = base_body.clone();
@@ -2789,7 +2819,7 @@ async fn forward(
                 raw_unfolded_body = crate::session_filter::apply_alias_to_body_if_present(
                     raw_unfolded_body,
                     alias,
-                    !cfg_snap.decacher_enabled,
+                    !decache_mode.rotates_prompt_key(),
                 );
             }
             if pf.folded {
@@ -2893,10 +2923,14 @@ async fn forward(
 
         // Session consent changes credential selection, not protocol negotiation,
         // probes, request shaping or any other strict-mode behavior.
-        let pin_key = if session.is_some() { !cfg_snap.sessions.rotates(cand_pid) } else { entry.stealth_mode };
+        let pin_key = if session.is_some() {
+            !cfg_snap.sessions.rotates(cand_pid)
+        } else {
+            entry.stealth_mode && entry.stealth_pin_key
+        };
         let max_retries = if is_failover {
             0
-        } else if session.is_some() && !pin_key {
+        } else if !pin_key && (session.is_some() || entry.stealth_mode) {
             base_max_retries.min(keys.len().saturating_sub(1).max(1))
         } else if entry.stealth_mode {
             1
@@ -2912,7 +2946,7 @@ async fn forward(
         let mut provider_failed = false;
         let max_429_hits: u32 = if is_failover {
             0
-        } else if session.is_some() && !pin_key {
+        } else if !pin_key && (session.is_some() || entry.stealth_mode) {
             max_retries as u32
         } else if entry.stealth_mode {
             1
@@ -3019,6 +3053,9 @@ async fn forward(
                     }
                 }
                 apply_provider_headers(&mut up_headers, entry, &base_url);
+            }
+            if let Some(fresh) = decache.as_ref() {
+                crate::decache::apply_headers(&mut up_headers, decache_mode, fresh);
             }
             if let Some(ref alias) = active_session_alias {
                 crate::session_filter::apply_session_alias_to_headers(&mut up_headers, alias);
@@ -3219,15 +3256,25 @@ async fn forward(
                                     || err_lower.contains("paused"))
                             {
                                 used_fallback = true;
-                                let rewritten = rewrite_request_model(&base_body, &fallback_model);
+                                let previous_notes = current_notes.take();
+                                let rewritten =
+                                    rewrite_request_model(&base_body, &fallback_model);
                                 let (mapped_m, mapped_b) = maybe_append_free_suffix(
                                     &base_url,
                                     entry,
                                     &fallback_model,
                                     rewritten,
                                 );
-                                sent_model = mapped_m;
-                                base_body = mapped_b.clone();
+                                let next_notes = note_for(&fallback_model, &mapped_m);
+                                let (mapped_b, base_notes_ok) = match crate::agents_md::replace(
+                                    &mapped_b,
+                                    note_format,
+                                    previous_notes.as_deref(),
+                                    next_notes.as_deref(),
+                                ) {
+                                    Some(body) => (body, true),
+                                    None => (mapped_b, false),
+                                };
                                 let raw_rewritten =
                                     rewrite_request_model(&raw_unfolded_body, &fallback_model);
                                 let (_, raw_mapped) = maybe_append_free_suffix(
@@ -3236,8 +3283,24 @@ async fn forward(
                                     &fallback_model,
                                     raw_rewritten,
                                 );
+                                let (raw_mapped, raw_notes_ok) = match crate::agents_md::replace(
+                                    &raw_mapped,
+                                    note_format,
+                                    previous_notes.as_deref(),
+                                    next_notes.as_deref(),
+                                ) {
+                                    Some(body) => (body, true),
+                                    None => (raw_mapped, false),
+                                };
+                                current_notes = if base_notes_ok && raw_notes_ok {
+                                    next_notes
+                                } else {
+                                    previous_notes
+                                };
+                                base_body = mapped_b;
                                 raw_unfolded_body = raw_mapped;
-                                req_body = rebridge_body(bridge_mode, &mapped_b, &sent_model);
+                                sent_model = mapped_m;
+                                req_body = rebridge_body(bridge_mode, &base_body, &sent_model);
                                 continue;
                             }
                             if matches!(status_u16, 401 | 403) {
@@ -4537,11 +4600,20 @@ async fn forward(
                             || err_lower.contains("paused"))
                     {
                         used_fallback = true;
+                        let previous_notes = current_notes.take();
                         let rewritten = rewrite_request_model(&base_body, &fallback_model);
                         let (mapped_m, mapped_b) =
                             maybe_append_free_suffix(&base_url, entry, &fallback_model, rewritten);
-                        sent_model = mapped_m;
-                        base_body = mapped_b.clone();
+                        let next_notes = note_for(&fallback_model, &mapped_m);
+                        let (mapped_b, base_notes_ok) = match crate::agents_md::replace(
+                            &mapped_b,
+                            note_format,
+                            previous_notes.as_deref(),
+                            next_notes.as_deref(),
+                        ) {
+                            Some(body) => (body, true),
+                            None => (mapped_b, false),
+                        };
                         let raw_rewritten =
                             rewrite_request_model(&raw_unfolded_body, &fallback_model);
                         let (_, raw_mapped) = maybe_append_free_suffix(
@@ -4550,8 +4622,24 @@ async fn forward(
                             &fallback_model,
                             raw_rewritten,
                         );
+                        let (raw_mapped, raw_notes_ok) = match crate::agents_md::replace(
+                            &raw_mapped,
+                            note_format,
+                            previous_notes.as_deref(),
+                            next_notes.as_deref(),
+                        ) {
+                            Some(body) => (body, true),
+                            None => (raw_mapped, false),
+                        };
+                        current_notes = if base_notes_ok && raw_notes_ok {
+                            next_notes
+                        } else {
+                            previous_notes
+                        };
+                        base_body = mapped_b;
                         raw_unfolded_body = raw_mapped;
-                        req_body = rebridge_body(bridge_mode, &mapped_b, &sent_model);
+                        sent_model = mapped_m;
+                        req_body = rebridge_body(bridge_mode, &base_body, &sent_model);
                         continue;
                     }
 

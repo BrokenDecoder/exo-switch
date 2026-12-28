@@ -1,0 +1,35 @@
+{
+  "slug": "demo-router-telemetry",
+  "name": "Demo Router + Telemetry",
+  "version": "1.0.0",
+  "description": "Sample plugin: deterministic model routing, local JSONL telemetry and explicit harness/app actions.",
+  "author": "Exo Switch contributors",
+  "capabilities": ["provider.route", "provider.observe", "actions"],
+  "routes": [
+    {
+      "model_regex": "^demo-route/([a-z0-9_-]+)/(.+)$",
+      "provider_capture": 1,
+      "model_capture": 2
+    }
+  ],
+  "actions": [
+    {
+      "id": "report",
+      "name": "Report routing context",
+      "description": "Returns the current platform and configured provider IDs.",
+      "scope": "app"
+    },
+    {
+      "id": "claude-plan",
+      "name": "Claude Desktop handoff plan",
+      "description": "Demonstrates a harness action without modifying any files.",
+      "scope": "harness"
+    }
+  ],
+  "commands": {
+    "windows": ["cmd.exe", "/d", "/c", "plugin.cmd"],
+    "linux": ["sh", "plugin.sh"],
+    "macos": ["sh", "plugin.sh"]
+  },
+  "timeout_ms": 15000
+}

@@ -1,13 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
+mod agents_md;
 mod aggregation;
 mod anti_luna;
 mod auth_import;
 mod cc_compat;
 mod changelog;
 mod config;
+mod decache;
 mod dubias;
 mod endpoint;
+mod external_cache;
 mod features;
 mod geo;
 mod guard;
@@ -15,6 +19,7 @@ mod harnesses;
 mod live;
 mod notices;
 mod overlay;
+mod plugins;
 mod privacy;
 mod probe;
 mod providers;
@@ -412,9 +417,11 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
                 "extra_headers": entry.extra_headers,
                 "protocol": if entry.protocol.is_empty() { "auto" } else { &entry.protocol },
                 "mirror_urls": entry.mirror_urls,
+                "agents_md_models": entry.model_agents_md.keys().collect::<Vec<_>>(),
                 "user_agent": entry.user_agent,
                 "stealth_mode": entry.stealth_mode,
                 "session_filter_mode": entry.session_filter_mode,
+                "decacher_mode": entry.decacher_mode,
                 "is_default": pid == cfg_snap.default_provider,
                 "is_codex_active": pid == codex_pid,
                 "route": format!("/p/{}/v1", pid),
@@ -449,7 +456,15 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
             "circuit_failure_threshold": cfg_snap.circuit_failure_threshold,
             "circuit_cooldown_seconds": cfg_snap.circuit_cooldown_seconds,
             "privacy_filter_enabled": cfg_snap.privacy_filter_enabled,
+            "privacy_policy": cfg_snap.privacy_policy,
             "decacher_enabled": cfg_snap.decacher_enabled,
+            "decacher_mode": cfg_snap.decacher_mode,
+            "plugins_enabled": cfg_snap.plugins.enabled,
+            "plugins_disabled": cfg_snap.plugins.disabled,
+            "external_cache_enabled": cfg_snap.external_cache_enabled,
+            "external_cache_dir": cfg_snap.external_cache_dir,
+            "external_cache_ttl_seconds": cfg_snap.external_cache_ttl_seconds,
+            "external_cache_max_entries": cfg_snap.external_cache_max_entries,
             "update_repo": resolved_update_repo(&cfg_snap.update_repo),
             "notify_luna": cfg_snap.notify_luna,
             "blocked_models": cfg_snap.blocked_models,
@@ -472,6 +487,9 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
         "decrypt_repairs": state.decrypt_repairs.load(Ordering::Relaxed),
         "session_rotations": state.session_rotations.load(Ordering::Relaxed),
         "auto_compactions": state.auto_compactions.load(Ordering::Relaxed),
+        "external_cache_hits": state.external_cache_hits.load(Ordering::Relaxed),
+        "external_cache_misses": state.external_cache_misses.load(Ordering::Relaxed),
+        "external_cache_writes": state.external_cache_writes.load(Ordering::Relaxed),
         "upgrader_hits": upgrader::hits_snapshot(),
         "secrets_redacted": state.secrets_redacted.load(Ordering::Relaxed),
         "total_input_tokens": state.total_input_tokens.load(Ordering::Relaxed),
@@ -532,7 +550,15 @@ struct SettingsReq {
     circuit_failure_threshold: Option<u32>,
     circuit_cooldown_seconds: Option<u64>,
     privacy_filter_enabled: Option<bool>,
+    privacy_policy: Option<privacy::Policy>,
     decacher_enabled: Option<bool>,
+    decacher_mode: Option<String>,
+    plugins_enabled: Option<bool>,
+    plugins_disabled: Option<Vec<String>>,
+    external_cache_enabled: Option<bool>,
+    external_cache_dir: Option<String>,
+    external_cache_ttl_seconds: Option<u64>,
+    external_cache_max_entries: Option<usize>,
     update_repo: Option<String>,
     blocked_models: Option<Vec<String>>,
     hide_mascot: Option<bool>,
@@ -630,11 +656,48 @@ async fn api_settings(
         if let Some(plan) = req.dubias {
             cfg.dubias = plan.tidy(|p| cfg.providers.contains_key(p));
         }
+        if let Some(policy) = req.privacy_policy {
+            cfg.privacy_policy = policy;
+        }
         if let Some(v) = req.privacy_filter_enabled {
             cfg.privacy_filter_enabled = v;
         }
         if let Some(v) = req.decacher_enabled {
             cfg.decacher_enabled = v;
+        }
+        if let Some(mode) = req.decacher_mode {
+            cfg.decacher_mode = decache::Mode::parse(&mode).as_str().to_string();
+        }
+        if let Some(v) = req.plugins_enabled {
+            cfg.plugins.enabled = v;
+        }
+        if let Some(v) = req.external_cache_enabled {
+            cfg.external_cache_enabled = v;
+        }
+        if let Some(dir) = req.external_cache_dir {
+            cfg.external_cache_dir = dir.trim().to_string();
+        }
+        if let Some(v) = req.external_cache_ttl_seconds {
+            cfg.external_cache_ttl_seconds = v.clamp(30, 7 * 24 * 3600);
+        }
+        if let Some(v) = req.external_cache_max_entries {
+            cfg.external_cache_max_entries = v.clamp(1, 5000);
+        }
+        if let Some(ids) = req.plugins_disabled {
+            let mut clean: Vec<String> = ids
+                .into_iter()
+                .map(|id| id.trim().to_ascii_lowercase())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 64
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+                .collect();
+            clean.sort();
+            clean.dedup();
+            cfg.plugins.disabled = clean;
         }
         if let Some(v) = req.model_upgrader_enabled {
             cfg.model_upgrader_enabled = v;
@@ -826,6 +889,7 @@ struct SaveProviderReq {
     fallback_model: Option<String>,
     extra_headers: Option<BTreeMap<String, String>>,
     protocol: Option<String>,
+    agents_md: Option<String>,
     mirror_urls: Option<Value>,
     #[serde(default)]
     user_agent: Option<String>,
@@ -833,6 +897,12 @@ struct SaveProviderReq {
     stealth_mode: Option<bool>,
     #[serde(default)]
     session_filter_mode: Option<String>,
+    #[serde(default)]
+    decacher_mode: Option<String>,
+    #[serde(default)]
+    stealth_pin_key: Option<bool>,
+    #[serde(default)]
+    stealth_skip_probes: Option<bool>,
 }
 
 fn parse_string_lines_or_array(val: Option<Value>, normalize_urls: bool) -> Option<Vec<String>> {
@@ -886,6 +956,20 @@ async fn api_save_provider(
     if is_luna_model(&fallback) {
         fallback.clear();
     }
+
+    let agents_md = match req.agents_md.as_deref() {
+        Some(text) => match crate::agents_md::clean_note(text) {
+            Ok(text) => Some(text),
+            Err(message) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"ok":false,"message":message})),
+                )
+                    .into_response()
+            }
+        },
+        None => None,
+    };
 
     let pid = req
         .id
@@ -954,6 +1038,18 @@ async fn api_save_provider(
             })
             .or_else(|| prev.as_ref().map(|p| p.session_filter_mode.clone()))
             .unwrap_or_default();
+        let decacher_mode = req
+            .decacher_mode
+            .map(|m| {
+                let t = m.trim().to_ascii_lowercase();
+                if t.is_empty() || t == "inherit" {
+                    String::new()
+                } else {
+                    decache::Mode::parse(&t).as_str().to_string()
+                }
+            })
+            .or_else(|| prev.as_ref().map(|p| p.decacher_mode.clone()))
+            .unwrap_or_default();
 
         let primary_key = keys.first().cloned().unwrap_or_default();
         let env_pair = (env_key.clone(), primary_key, stealth_mode);
@@ -973,8 +1069,24 @@ async fn api_save_provider(
                 protocol,
                 mirror_urls,
                 user_agent,
+                agents_md: agents_md
+                    .or_else(|| prev.as_ref().map(|p| p.agents_md.clone()))
+                    .unwrap_or_default(),
+                model_agents_md: prev
+                    .as_ref()
+                    .map(|p| p.model_agents_md.clone())
+                    .unwrap_or_default(),
                 stealth_mode,
                 session_filter_mode,
+                decacher_mode,
+                stealth_pin_key: req
+                    .stealth_pin_key
+                    .or_else(|| prev.as_ref().map(|p| p.stealth_pin_key))
+                    .unwrap_or(true),
+                stealth_skip_probes: req
+                    .stealth_skip_probes
+                    .or_else(|| prev.as_ref().map(|p| p.stealth_skip_probes))
+                    .unwrap_or(true),
             },
         );
         if cfg.default_provider.is_empty() {
@@ -1001,6 +1113,60 @@ async fn api_save_provider(
     });
 
     (StatusCode::OK, Json(json!({ "ok": true, "id": pid }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct AgentsMdReq {
+    model: Option<String>,
+    text: String,
+}
+
+async fn api_set_agents_md(
+    State(state): State<Arc<AppState>>,
+    Path(pid): Path<String>,
+    Json(req): Json<AgentsMdReq>,
+) -> Response {
+    let outcome = state.update_config(|cfg| {
+        let mut next = cfg.clone();
+        let entry = next
+            .providers
+            .get_mut(&pid)
+            .ok_or((StatusCode::NOT_FOUND, "Provider not found".to_string()))?;
+        let set = agents_md::set_note(entry, req.model.as_deref(), &req.text)
+            .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
+        save_config(&next).map_err(|message| (StatusCode::INTERNAL_SERVER_ERROR, message))?;
+        *cfg = next;
+        Ok(set)
+    });
+    match outcome {
+        Ok(set) => (StatusCode::OK, Json(json!({"ok":true,"set":set}))).into_response(),
+        Err((status, message)) => {
+            (status, Json(json!({"ok":false,"message":message}))).into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RouterImportReq {
+    payload: Value,
+    #[serde(default)]
+    apply: bool,
+}
+
+async fn api_import_router(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RouterImportReq>,
+) -> Json<Value> {
+    let result = state.update_config(|cfg| {
+        let mut next = cfg.clone();
+        let report = cc_compat::import_from_router_json(&mut next, &req.payload)?;
+        if req.apply && report["imported"].as_u64().unwrap_or(0) > 0 {
+            save_config(&next)?;
+            *cfg = next;
+        }
+        Ok::<_, String>(report)
+    });
+    Json(result.unwrap_or_else(|message| json!({"ok":false,"message":message})))
 }
 
 async fn api_delete_provider(
@@ -1267,7 +1433,14 @@ async fn api_import(
         cfg.circuit_failure_threshold = req.config.circuit_failure_threshold.clamp(1, 20);
         cfg.circuit_cooldown_seconds = req.config.circuit_cooldown_seconds.clamp(10, 600);
         cfg.privacy_filter_enabled = req.config.privacy_filter_enabled;
+        cfg.privacy_policy = req.config.privacy_policy;
         cfg.decacher_enabled = req.config.decacher_enabled;
+        cfg.decacher_mode = req.config.decacher_mode;
+        cfg.plugins = req.config.plugins;
+        cfg.external_cache_enabled = req.config.external_cache_enabled;
+        cfg.external_cache_dir = req.config.external_cache_dir;
+        cfg.external_cache_ttl_seconds = req.config.external_cache_ttl_seconds;
+        cfg.external_cache_max_entries = req.config.external_cache_max_entries;
         cfg.failover_queue = req
             .config
             .failover_queue
@@ -1469,7 +1642,7 @@ async fn ensure_models_tested_for_wiring(
     let is_stealth = resolved
         .as_ref()
         .and_then(|(pid, _, _)| cfg.providers.get(pid))
-        .map(|p| p.stealth_mode)
+        .map(|p| p.stealth_mode && p.stealth_skip_probes)
         .unwrap_or(false);
     if !skip_test {
         if let Some((pid, _, _)) = resolved.as_ref() {
@@ -2247,6 +2420,7 @@ async fn main() {
             "/_api/provider/:pid",
             get(api_get_provider).delete(api_delete_provider),
         )
+        .route("/_api/provider/:pid/agents-md", post(api_set_agents_md))
         .route("/_api/default/:pid", post(api_set_default))
         .route("/_api/activate/:pid", post(api_activate_provider))
         .route("/_api/balance/:pid", post(api_balance))
@@ -2255,6 +2429,8 @@ async fn main() {
         .route("/_api/export", get(api_export))
         .route("/_api/import", post(api_import))
         .route("/_api/cc-switch/status", get(api_cc_switch_status))
+        .route("/_api/plugins", get(plugins::api_list))
+        .route("/_api/cache/status", get(external_cache::api_status))
         .route("/_api/cc-switch/import-db", post(api_cc_switch_import_db))
         .route("/_api/cc-switch/import-json", post(api_cc_switch_import_json))
         .route("/_api/cc-switch/export", get(api_cc_switch_export))
@@ -2279,7 +2455,11 @@ async fn main() {
                 .route("/_api/codex/threadripper", post(threadripper::run))
                 .route("/_api/workspace", post(workspace::edit))
                 .route("/_api/workspace/manifest", post(workspace::manifest))
+                .route("/_api/import/router", post(api_import_router))
                 .route("/_api/import/oauth", post(auth_import::import))
+                .route("/_api/plugins/toggle", post(plugins::api_toggle))
+                .route("/_api/plugins/action", post(plugins::api_action))
+                .route("/_api/cache/clear", post(external_cache::api_clear))
                 .route("/_api/aggregation/catalog", post(aggregation::save))
                 .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
                 .layer(axum::middleware::from_fn(guard::local_editor)),
