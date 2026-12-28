@@ -136,7 +136,7 @@ pub fn set(model: &str, price: Option<Price>) -> Result<(), String> {
         prices.insert(model.to_string(), price);
     }
     let text = serde_json::to_string_pretty(&prices).map_err(|e| e.to_string())?;
-    super::write_whole(&path(), &text)
+    crate::config::atomic_write_file(&path(), text.as_bytes())
 }
 
 /// Prices as they are now, for one pass over the events.

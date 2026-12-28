@@ -72,7 +72,7 @@ fn select(db: &Connection, table: &str, own_columns: &str) -> Result<Vec<Saved>,
     let written = or("cache_creation_tokens", "0")?;
     let app = or("app_type", "''")?;
     let model = or("model", "'unknown'")?;
-    let linked = app != "''" && or("provider_id", "")? != "";
+    let linked = app != "''" && !or("provider_id", "")?.is_empty();
     let names = if linked && has_table(db, "providers") == Some(true) {
         "(SELECT p.name FROM providers p WHERE p.id = u.provider_id AND p.app_type = u.app_type)"
     } else {
@@ -130,7 +130,8 @@ pub fn import(db: &Connection) -> Result<u64, String> {
         return Ok(0);
     }
     let lines: Result<Vec<String>, _> = all.iter().map(serde_json::to_string).collect();
-    write_whole(&path(), &(lines.map_err(|e| e.to_string())?.join("\n") + "\n"))?;
+    let text = lines.map_err(|e| e.to_string())?.join("\n") + "\n";
+    crate::config::atomic_write_file(&path(), text.as_bytes())?;
     Ok(all.iter().map(|s| s.requests as u64).sum())
 }
 

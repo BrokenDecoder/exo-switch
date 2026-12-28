@@ -74,17 +74,6 @@ fn hash<T: Hash>(value: &T) -> u64 {
     hasher.finish().max(1)
 }
 
-/// Writes a file in one step, so a crash can't leave half of it.
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("Can't save {}: {e}", path.display());
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(failed)?;
-    }
-    let part = path.with_extension("part");
-    fs::write(&part, text).map_err(failed)?;
-    fs::rename(&part, path).map_err(failed)
-}
-
 /// One request in memory, without any text of its own. CC Switch's old days are
 /// one event per day and model, so it also holds how many requests it stands for.
 #[derive(Debug, Clone, Copy)]
@@ -367,7 +356,7 @@ impl UsageSyncStore {
 
             let everything = guard.file_cache.values().flat_map(|c| c.events.iter().copied());
             let mut merged = merge::without_repeats(everything.collect(), &guard.models);
-            merged.sort_unstable_by(|a, b| b.ts.cmp(&a.ts));
+            merged.sort_unstable_by_key(|e| std::cmp::Reverse(e.ts));
             merged.shrink_to_fit();
             guard.all_events = Arc::new(merged);
         }
