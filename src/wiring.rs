@@ -637,6 +637,18 @@ pub fn wire_codex(
     ))
 }
 
+fn opencode_object<'a>(parent: &'a mut Value, key: &str) -> Result<&'a mut Value, String> {
+    let value = parent
+        .as_object_mut()
+        .ok_or_else(|| "Expected an object in opencode.json".to_string())?
+        .entry(key)
+        .or_insert_with(|| json!({}));
+    if !value.is_object() {
+        return Err(format!("Expected an object for '{key}' in opencode.json"));
+    }
+    Ok(value)
+}
+
 pub fn wire_opencode(
     cfg: &ProxyConfig,
     target_pid: Option<&str>,
@@ -656,57 +668,50 @@ pub fn wire_opencode(
         .or_else(|| resolve_target_model(entry, requested_model));
     let local_url = format!("{}/p/{}/v1", base_local_url(), pid);
     let path = opencode_config_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create opencode dir failed: {}", e))?;
-    }
-    let mut data: Value = if path.exists() {
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_else(|| json!({}))
-    } else {
-        json!({})
+    let mut data: Value = match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("Cannot parse opencode.json: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(format!("Cannot read opencode.json: {e}")),
     };
 
-    if !data.is_object() {
-        data = json!({});
+    // Desktop resolves V2 first. Keep the V1 CLI route in sync where it already
+    // exists or the file has no V2 providers, without adding it to V2-only files.
+    let legacy = data.get("providers").is_none() || data["provider"].get("exoproxy").is_some();
+    let models: serde_json::Map<String, Value> = harness_models
+        .iter()
+        .map(|m| (m.clone(), json!({ "name": m })))
+        .collect();
+    for (section, settings, package_key, package) in [
+        (
+            "providers",
+            "settings",
+            "package",
+            "@opencode/ai/providers/openai-compatible",
+        ),
+        ("provider", "options", "npm", "@ai-sdk/openai-compatible"),
+    ] {
+        if section == "provider" && !legacy {
+            continue;
+        }
+        let providers = opencode_object(&mut data, section)?;
+        let exo = opencode_object(providers, "exoproxy")?;
+        exo[package_key] = json!(package);
+        exo["name"] = json!(format!("Exo Switch ({display_name})"));
+        let options = opencode_object(exo, settings)?;
+        options["baseURL"] = json!(local_url);
+        options["apiKey"] = json!("exo-local-key");
+        exo["models"] = Value::Object(models.clone());
     }
+    if let Some(m) = &target_model {
+        data["model"] = json!(format!("exoproxy/{m}"));
+    } else if data["model"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("exoproxy/"))
     {
-        let provs = data
-            .as_object_mut()
-            .unwrap()
-            .entry("provider")
-            .or_insert_with(|| json!({}));
-        if !provs.is_object() {
-            *provs = json!({});
+        if let Some(root) = data.as_object_mut() {
+            root.remove("model");
         }
-        let mut exo_obj = json!({
-            "npm": "@ai-sdk/openai-compatible",
-            "name": format!("Exo Switch ({})", display_name),
-            "options": {
-                "baseURL": local_url,
-                "apiKey": "exo-local-key"
-            }
-        });
-        if !harness_models.is_empty() {
-            let mut models_map = serde_json::Map::new();
-            for m in &harness_models {
-                models_map.insert(m.clone(), json!({ "name": m }));
-            }
-            exo_obj
-                .as_object_mut()
-                .unwrap()
-                .insert("models".to_string(), Value::Object(models_map));
-        }
-        provs
-            .as_object_mut()
-            .unwrap()
-            .insert("exoproxy".to_string(), exo_obj);
-    }
-    if let Some(ref m) = target_model {
-        data.as_object_mut()
-            .unwrap()
-            .insert("model".to_string(), json!(format!("exoproxy/{}", m)));
     }
 
     let body = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
@@ -734,12 +739,12 @@ pub fn wire_opencode(
         })
         .unwrap_or_default();
     let restart_note = if restarted {
-        " · restarting if open"
+        " Desktop restart requested."
     } else {
         ""
     };
     Ok(format!(
-        "Wired OpenCode to {}{}{}.",
+        "Wired OpenCode to {}{}.{} If Desktop still shows the old route, run /reload or fully quit and reopen OpenCode Desktop.",
         display_name, model_note, restart_note
     ))
 }
