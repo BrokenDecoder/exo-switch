@@ -542,8 +542,12 @@ static SAVING_BLOCKED: Mutex<Option<String>> = Mutex::new(None);
 /// What to tell the person about damaged settings.
 static SETTINGS_NOTICE: Mutex<Option<String>> = Mutex::new(None);
 
+/// Why the last save failed, until one works.
+static SAVE_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+
 pub fn settings_notice() -> Option<String> {
-    SETTINGS_NOTICE.lock().ok().and_then(|n| n.clone())
+    let read = |m: &Mutex<Option<String>>| m.lock().ok().and_then(|n| n.clone());
+    read(&SAVE_PROBLEM).or_else(|| read(&SETTINGS_NOTICE))
 }
 
 fn backup_path() -> PathBuf {
@@ -619,6 +623,7 @@ pub fn load_config() -> ProxyConfig {
     let _ = fs::create_dir_all(data_dir());
     *SAVING_BLOCKED.lock().unwrap() = None;
     *SETTINGS_NOTICE.lock().unwrap() = None;
+    *SAVE_PROBLEM.lock().unwrap() = None;
     let mut cfg = read_config();
 
     // Migrate legacy aggressive turn-trimming defaults (80/30) to 0/0 (off) so Codex
@@ -684,7 +689,23 @@ pub fn atomic_write_file(path: &std::path::Path, content: &[u8]) -> Result<(), S
     Ok(())
 }
 
+/// Saves the settings. Many callers can't answer with an error, so a failure is
+/// also shown in the dashboard.
 pub fn save_config(cfg: &ProxyConfig) -> Result<(), String> {
+    let saved = write_config(cfg);
+    let problem = saved.as_ref().err().map(|e| {
+        format!("Exo couldn't save your settings, so the last change will be lost when it closes. {e}")
+    });
+    if let Some(problem) = &problem {
+        trace_line(&format!("SETTINGS        | {problem}"));
+    }
+    if let Ok(mut shown) = SAVE_PROBLEM.lock() {
+        *shown = problem;
+    }
+    saved
+}
+
+fn write_config(cfg: &ProxyConfig) -> Result<(), String> {
     if let Some(problem) = SAVING_BLOCKED.lock().ok().and_then(|b| b.clone()) {
         return Err(problem);
     }

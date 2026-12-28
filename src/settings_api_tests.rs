@@ -82,3 +82,22 @@ fn a_file_without_providers_is_refused() {
         }
     });
 }
+
+#[test]
+fn a_failed_save_is_shown_until_saving_works_again() {
+    run("a_failed_save_is_shown_until_saving_works_again", || {
+        let state = exo();
+        let choose = |pid: &str| wait(api_set_default(State(state.clone()), Path(pid.to_string())));
+        choose("a");
+        assert_eq!(config::settings_notice(), None);
+        std::fs::remove_file(config::config_path()).unwrap();
+        // A folder in its place can't be written.
+        std::fs::create_dir_all(config::config_path().join("inside")).unwrap();
+        choose("b");
+        let notice = config::settings_notice().expect("the failed save is reported");
+        assert!(notice.contains("save"), "{notice}");
+        std::fs::remove_dir_all(config::config_path()).unwrap();
+        choose("b");
+        assert_eq!(config::settings_notice(), None);
+    });
+}
