@@ -485,6 +485,7 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
         "model_usage": state.model_usage_snapshot(),
         "token_analytics": state.token_analytics_snapshot(),
         "activity": state.activity_snapshot(),
+        "settings_notice": config::settings_notice(),
         "trace": read_trace_tail(80),
     }))
 }

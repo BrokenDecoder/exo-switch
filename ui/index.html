@@ -2295,10 +2295,10 @@ let renderedModelsSig = '';
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
-function toast(msg) {
+function toast(msg, ms = 3000) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 function copyText(txt) {
   if (!txt || txt === '-') return;
@@ -3341,6 +3341,7 @@ function renderSettings() {
 // API Calls
 let _bootVersion = '';
 let _autoCheckScheduled = false;
+let shownSettingsNotice = '';
 async function fetchState() {
   const r = await fetch('/_api/state');
   S = await r.json();
@@ -3361,6 +3362,10 @@ async function fetchState() {
   }
   applyMascotSetting();
   renderAll();
+  if (S.settings_notice && S.settings_notice !== shownSettingsNotice) {
+    shownSettingsNotice = S.settings_notice;
+    toast(S.settings_notice, 15000);
+  }
   if (!S.onboarding_seen && !guideShownOnBoot) {
     guideShownOnBoot = true;
     openGuide(0);
