@@ -127,6 +127,9 @@ async fn exercise() {
                             "content":{"role":"model","parts":[{"text":text}]}}]})).into_response()
                     }
                     "/v1/responses" => {
+                        if serde_json::from_slice::<Value>(&body).unwrap()["model"] == "cache-me" {
+                            return Json(json!({"model":"cache-me","output":[]})).into_response();
+                        }
                         let mut stream = String::new();
                         for n in 0..96 {
                             let event = json!({"type":"response.output_item.done","item":{"type":"reasoning","id":n.to_string(),"summary":[],"encrypted_content":"opaque"}});
@@ -225,6 +228,26 @@ async fn exercise() {
         3,
         "no transparent replay of the stopped stream"
     );
+    state.update_config(|cfg| {
+        cfg.external_cache_enabled = true;
+        cfg.privacy_filter_enabled = false;
+    });
+    let replay = || request(
+        "r",
+        "responses",
+        "/v1/responses",
+        json!({"model":"cache-me","input":"hello"}),
+    );
+    for expected in ["MISS", "HIT"] {
+        let res = replay().await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["x-exo-cache"], expected);
+        let data = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&data).unwrap()["model"], "cache-me");
+    }
+    state.update_config(|cfg| cfg.blocked_models.push("cache-me".into()));
+    assert_eq!(replay().await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
     server.abort();
     check_session_filter_e2e().await;
 }

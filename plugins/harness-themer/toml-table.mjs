@@ -381,4 +381,3 @@ export function readTableValue(text, tablePath, key) {
   }
   return null;
 }
-

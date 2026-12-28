@@ -71,36 +71,24 @@ fn max_entries(cfg: &ProxyConfig) -> usize {
 }
 
 fn request_bypasses(headers: &HeaderMap) -> bool {
-    if headers
-        .get("x-exo-cache")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("bypass"))
-    {
-        return true;
-    }
     headers
-        .get(header::CACHE_CONTROL)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            let v = v.to_ascii_lowercase();
-            v.contains("no-store") || v.contains("no-cache")
+        .get_all("x-exo-cache")
+        .iter()
+        .any(|v| v.as_bytes().eq_ignore_ascii_case(b"bypass"))
+        || headers.get_all(header::CACHE_CONTROL).iter().any(|v| {
+            v.to_str().map_or(true, |v| {
+                let v = v.to_ascii_lowercase();
+                v.contains("no-store") || v.contains("no-cache")
+            })
         })
 }
 
-fn body_model(body: &[u8]) -> String {
-    serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|v| v.get("model").and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_default()
-}
-
-/// Build a stable, secret-free cache key. Provider credentials are included
-/// only as one-way hash input through the serialized provider shape; no key
-/// material is ever written to the cache directory.
+/// Hash the resolved route, policy, credentials and exact request. Only the
+/// digest is persisted. Include repeated headers in their original order.
 pub fn cache_key(
-    state: &AppState,
     cfg: &ProxyConfig,
-    explicit_pid: Option<&str>,
+    pid: &str,
+    model: &str,
     subpath: &str,
     uri: &Uri,
     headers: &HeaderMap,
@@ -109,53 +97,37 @@ pub fn cache_key(
     if !cfg.external_cache_enabled || cfg.privacy_filter_enabled || request_bypasses(headers) {
         return None;
     }
-    let model = body_model(body);
-    let routed = crate::plugins::route_silent(state, cfg, &model, subpath)
-        .map(|decision| decision.provider);
-    let pid = routed
-        .as_deref()
-        .or(explicit_pid)
-        .unwrap_or(cfg.default_provider.as_str());
-    let provider_entry = cfg.providers.get(pid);
-    let provider_sig = provider_entry
-        .and_then(|entry| serde_json::to_vec(entry).ok())
-        .unwrap_or_default();
-    let session_sig = provider_entry
-        .and_then(|entry| cfg.sessions.slots(pid, entry))
-        .map(|slots| slots.join(","))
-        .unwrap_or_default();
-    let mut selected_headers = Vec::new();
-    for name in [
-        "content-type",
-        "accept",
-        "accept-encoding",
-        "anthropic-version",
-        "anthropic-beta",
-        "openai-beta",
-        "user-agent",
-    ] {
-        if let Some(value) = headers.get(name).and_then(|v| v.to_str().ok()) {
-            selected_headers.push((name, value.to_owned()));
+    let entry = cfg.providers.get(pid)?;
+    if crate::decache::effective_mode(cfg, entry) != crate::decache::Mode::Off {
+        return None;
+    }
+    let mut input = b"exo-external-cache-v2\0".to_vec();
+    serde_json::to_writer(
+        &mut input,
+        &(
+            pid,
+            model,
+            entry,
+            cfg.sessions.slots(pid, entry),
+            &cfg.blocked_models,
+            subpath,
+            uri.to_string(),
+            &cfg.session_filter_mode,
+            cfg.session_rotate_after,
+        ),
+    )
+    .ok()?;
+    let mut names: Vec<_> = headers.keys().collect();
+    names.sort_unstable_by_key(|name| name.as_str());
+    for name in names {
+        for value in headers.get_all(name) {
+            input.push(0);
+            input.extend_from_slice(name.as_str().as_bytes());
+            input.push(b'=');
+            input.extend_from_slice(value.as_bytes());
         }
     }
-    let mut input = Vec::new();
-    input.extend_from_slice(b"exo-external-cache-v1\0");
-    input.extend_from_slice(pid.as_bytes());
     input.push(0);
-    input.extend_from_slice(subpath.as_bytes());
-    input.push(0);
-    input.extend_from_slice(uri.query().unwrap_or("").as_bytes());
-    input.push(0);
-    input.extend_from_slice(&provider_sig);
-    input.push(0);
-    input.extend_from_slice(session_sig.as_bytes());
-    input.push(0);
-    for (name, value) in selected_headers {
-        input.extend_from_slice(name.as_bytes());
-        input.push(b'=');
-        input.extend_from_slice(value.as_bytes());
-        input.push(0);
-    }
     input.extend_from_slice(body);
     Some(crate::updater::sha256_hex(&input))
 }
@@ -197,24 +169,34 @@ pub fn lookup(state: &AppState, cfg: &ProxyConfig, key: &str) -> Option<Response
     }
     let dir = cache_dir(cfg);
     let Some(meta) = read_meta(&dir, key) else {
-        state.external_cache_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        state
+            .external_cache_misses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return None;
     };
     if expired(&meta) || meta.version != 1 {
         remove_entry(&dir, key);
-        state.external_cache_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        state
+            .external_cache_misses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return None;
     }
     let Ok(bytes) = fs::read(body_path(&dir, key)) else {
-        state.external_cache_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        state
+            .external_cache_misses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return None;
     };
     if bytes.len() as u64 != meta.bytes || bytes.len() > MAX_CACHED_BODY {
         remove_entry(&dir, key);
-        state.external_cache_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        state
+            .external_cache_misses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return None;
     }
-    state.external_cache_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    state
+        .external_cache_hits
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut builder = Response::builder().status(StatusCode::from_u16(meta.status).ok()?);
     if let Ok(value) = HeaderValue::from_str(&meta.content_type) {
         builder = builder.header(header::CONTENT_TYPE, value);
@@ -313,13 +295,69 @@ fn store_entry(
     Ok(())
 }
 
+// A transport EOF can still be an application error or an incomplete SSE
+// stream, especially when the proxy has already sent HTTP 200.
+fn complete_response(content_type: &str, bytes: &[u8]) -> bool {
+    if !content_type.contains("text/event-stream") {
+        return serde_json::from_slice::<Value>(bytes).is_ok_and(|value| {
+            (value.is_object() || value.is_array())
+                && value["error"].is_null()
+                && !matches!(
+                    value["status"].as_str(),
+                    Some("failed" | "incomplete" | "cancelled")
+                )
+        });
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let mut done = false;
+    for line in text.lines() {
+        if line
+            .strip_prefix("event:")
+            .is_some_and(|name| name.trim() == "error")
+        {
+            return false;
+        }
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            continue;
+        };
+        if data == "[DONE]" {
+            done = true;
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            return false;
+        };
+        if !value["error"].is_null() || !value["response"]["error"].is_null() {
+            return false;
+        }
+        match value["type"].as_str() {
+            Some("error" | "response.failed" | "response.incomplete" | "response.cancelled") => {
+                return false
+            }
+            Some("response.completed" | "message_stop") => done = true,
+            _ => {}
+        }
+        done |= value["candidates"].as_array().is_some_and(|candidates| {
+            candidates
+                .iter()
+                .any(|candidate| candidate["finishReason"].is_string())
+        });
+    }
+    done
+}
+
 /// Tee a successful response through the cache. Streaming clients keep
 /// receiving chunks as they arrive; the response is only written after a
 /// complete, within-limit stream. The cache stores the exact bytes, including
 /// SSE framing, so a hit can be replayed to the same client protocol.
 pub async fn capture(state: Arc<AppState>, key: String, response: Response) -> Response {
     let cfg = state.config_snapshot();
-    if !cfg.external_cache_enabled || response.status() != StatusCode::OK {
+    if !cfg.external_cache_enabled
+        || cfg.privacy_filter_enabled
+        || response.status() != StatusCode::OK
+    {
         return response;
     }
     let (mut parts, body) = response.into_parts();
@@ -329,7 +367,9 @@ pub async fn capture(state: Arc<AppState>, key: String, response: Response) -> R
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_owned();
-    parts.headers.insert("x-exo-cache", HeaderValue::from_static("MISS"));
+    parts
+        .headers
+        .insert("x-exo-cache", HeaderValue::from_static("MISS"));
     let dir = cache_dir(&cfg);
     let ttl_secs = ttl(&cfg);
     let max = max_entries(&cfg);
@@ -361,7 +401,13 @@ pub async fn capture(state: Arc<AppState>, key: String, response: Response) -> R
                 }
             }
         }
-        if keep && !captured.is_empty() {
+        let current = state_for_task.config_snapshot();
+        if keep
+            && current.external_cache_enabled
+            && !current.privacy_filter_enabled
+            && cache_dir(&current) == dir
+            && complete_response(&content_type, &captured)
+        {
             match store_entry(&dir, &key, 200, &content_type, &captured, ttl_secs, max) {
                 Ok(()) => {
                     state_for_task
@@ -416,24 +462,34 @@ pub async fn api_status(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 pub async fn api_clear(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let cfg = state.config_snapshot();
-    let dir = cache_dir(&cfg);
+    let dir = cache_dir(&state.config_snapshot());
+    let removed = clear_entries(&dir);
+    Json(json!({"ok":true,"removed":removed,"directory":dir}))
+}
+
+fn clear_entries(dir: &Path) -> usize {
     let mut removed = 0usize;
-    if let Ok(items) = fs::read_dir(&dir) {
+    // The configured directory may be shared with unrelated files. Require
+    // a recognized metadata record before touching either half of a pair.
+    if let Ok(items) = fs::read_dir(dir) {
         for entry in items.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let generated = name.ends_with(".meta.json")
-                || name.ends_with(".body")
-                || name.starts_with(".exo-cache-");
-            if generated
-                && entry.file_type().map(|kind| kind.is_file()).unwrap_or(false)
-                && fs::remove_file(entry.path()).is_ok()
+            let name = entry.file_name();
+            let Some(key) = name.to_str().and_then(|s| s.strip_suffix(".meta.json")) else {
+                continue;
+            };
+            if !entry.file_type().is_ok_and(|kind| kind.is_file())
+                || !read_meta(dir, key).is_some_and(|m| m.version == 1)
             {
-                removed += 1;
+                continue;
+            }
+            for path in [body_path(dir, key), entry.path()] {
+                if fs::remove_file(path).is_ok() {
+                    removed += 1;
+                }
             }
         }
     }
-    Json(json!({"ok":true,"removed":removed,"directory":dir}))
+    removed
 }
 
 #[cfg(test)]
@@ -441,16 +497,113 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clearing_only_removes_recognized_pairs_in_shared_folders() {
+        let dir = std::env::temp_dir().join(format!("exo-clear-{}", uuid::Uuid::new_v4()));
+        let key = "a".repeat(64);
+        store_entry(&dir, &key, 200, "application/json", b"{}", 60, 10).unwrap();
+        let unrelated = [
+            dir.join("notes.body"),
+            dir.join("notes.meta.json"),
+            dir.join(".exo-cache-user-backup"),
+            meta_path(&dir, &"b".repeat(64)),
+            body_path(&dir, &"b".repeat(64)),
+        ];
+        for path in &unrelated {
+            fs::write(path, "keep").unwrap();
+        }
+        assert_eq!(clear_entries(&dir), 2);
+        assert!(!body_path(&dir, &key).exists());
+        assert!(!meta_path(&dir, &key).exists());
+        for path in unrelated {
+            assert_eq!(fs::read_to_string(path).unwrap(), "keep");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cache_requires_complete_successful_protocol_responses() {
+        let sse = |s: &str| complete_response("text/event-stream", s.as_bytes());
+        assert!(!sse("data: {\"type\":\"response.created\"}\n\n"));
+        assert!(!sse("data: {\"error\":{}}\n\ndata: [DONE]\n\n"));
+        assert!(!sse(
+            "data: {\"type\":\"response.failed\"}\n\ndata: [DONE]\n\n"
+        ));
+        assert!(sse("data: {\"type\":\"response.completed\"}\n\n"));
+        assert!(sse("data: {\"type\":\"message_stop\"}\r\n\r\n"));
+        assert!(sse(
+            "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n"
+        ));
+        assert!(sse("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"));
+        assert!(!complete_response(
+            "application/json",
+            br#"{"error":"bad"}"#
+        ));
+        assert!(!complete_response("application/json", b"{"));
+        assert!(complete_response("application/json", br#"{"output":[]}"#));
+    }
+
+    #[test]
+    fn keys_separate_accounts_models_and_policy_and_respect_bypasses() {
+        let mut cfg: ProxyConfig = serde_json::from_value(json!({
+            "external_cache_enabled":true,
+            "providers":{"p":{"name":"P","base_url":"https://example.test","keys":["test"]}}
+        }))
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        let key = |cfg: &ProxyConfig, model, h: &HeaderMap| {
+            cache_key(
+                cfg,
+                "p",
+                model,
+                "responses",
+                &Uri::from_static("/v1/responses"),
+                h,
+                b"{}",
+            )
+        };
+        let first = key(&cfg, "a", &headers).unwrap();
+        assert_ne!(first, key(&cfg, "A", &headers).unwrap());
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("test"));
+        assert_ne!(first, key(&cfg, "a", &headers).unwrap());
+        headers.clear();
+        cfg.blocked_models.push("b".into());
+        assert_ne!(first, key(&cfg, "a", &headers).unwrap());
+        cfg.privacy_filter_enabled = true;
+        assert_eq!(key(&cfg, "a", &headers), None);
+        cfg.privacy_filter_enabled = false;
+        cfg.decacher_enabled = true;
+        assert_eq!(key(&cfg, "a", &headers), None);
+        cfg.providers.get_mut("p").unwrap().decacher_mode = "off".into();
+        assert!(key(&cfg, "a", &headers).is_some());
+        headers.append(header::CACHE_CONTROL, HeaderValue::from_static("private"));
+        headers.append(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        assert_eq!(key(&cfg, "a", &headers), None);
+    }
+
+    #[test]
     fn cache_entries_round_trip_and_expire() {
         let dir = std::env::temp_dir().join(format!("exo-cache-test-{}", uuid::Uuid::new_v4()));
         let key = "a".repeat(64);
-        store_entry(&dir, &key, 200, "application/json", br#"{"ok":true}"#, 600, 3).unwrap();
+        store_entry(
+            &dir,
+            &key,
+            200,
+            "application/json",
+            br#"{"ok":true}"#,
+            600,
+            3,
+        )
+        .unwrap();
         let meta = read_meta(&dir, &key).unwrap();
         assert_eq!(meta.status, 200);
         assert_eq!(fs::read(body_path(&dir, &key)).unwrap(), br#"{"ok":true}"#);
         let mut expired_meta = meta;
         expired_meta.expires = 0;
-        fs::write(meta_path(&dir, &key), serde_json::to_vec(&expired_meta).unwrap()).unwrap();
+        fs::write(
+            meta_path(&dir, &key),
+            serde_json::to_vec(&expired_meta).unwrap(),
+        )
+        .unwrap();
         prune(&dir, 3);
         assert!(read_meta(&dir, &key).is_none());
         let _ = fs::remove_dir_all(&dir);

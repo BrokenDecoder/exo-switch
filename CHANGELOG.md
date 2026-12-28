@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Synchronize OpenCode V2 and existing legacy routes and preserve malformed configs for manual repair (#12, fixes #10).
+- Limit Linux shutdown and relaunch to the current user, retry rejected launchers and honor XDG defaults (#9, #11).
+- Check model policy before cache hits, skip failed streams and fallback writes, and preserve unrelated files when clearing the cache.
+
 - Restore provider and model instructions and provider multi-select actions from PR #4.
 - Preview custom provider imports from 9Router and OmniRoute and import Claude Code session credentials.
 - Edit additional harness workspaces, resolve local marketplace entries, and configure a local sub2api gateway.
