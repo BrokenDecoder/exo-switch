@@ -45,6 +45,8 @@ First launch opens **Setup** with artwork suppressed. Choose **Hide mascot and d
 
 - **Chats:** search and read old chats from every supported app in one place, then continue one in a terminal or copy its command. Exo only reads the apps' files. Its search index is `chats.db` in Exo's data folder and holds the text of your chats, so treat it like the chats themselves.
 - **Tools:** set up MCP servers, instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) and skills once, then switch them on per app. Exo never replaces an app's own entry with the same name. Changes to servers and instructions can be undone; a removed skill is moved to `removed_skills` in Exo's data folder. Rules that CC Switch keeps in the same files stay where they are.
+- **Find skills:** browse the skills in a list of GitHub repositories that you can change, or search the public directory at skills.sh. Exo keeps one copy and switches it on for the apps you choose. **Check for updates** in Skills shows newer versions. Your old copy moves to `removed_skills`. Exo downloads from GitHub only when you open or refresh this list, install, update or check for updates. A search sends your words to skills.sh.
+- **App plugins:** install, switch, update and remove the plugins of Claude Code, Codex, Grok Build, MCode, OpenClaw and Pi. Exo runs the app's own command for this, so the app must be installed as a terminal command. MCode has no command for updates. Marketplaces can be changed for Claude Code, Codex and Grok Build. If a Claude Code plugin wants to run a command to install itself, Exo gives you the line to run in a terminal instead of agreeing for you.
 
 ## Usage, Apps and Settings
 
@@ -231,7 +233,8 @@ To validate without real providers, credentials, or chat history:
 
 ```powershell
 cargo test --locked
-cargo test --locked -- --ignored      # optional: codex-threadripper on PATH, disposable history
+cargo test --locked -- --ignored      # optional: internet, Claude Code and codex-threadripper on PATH, disposable history
+node scripts/demo.mjs                 # the page with made-up data on http://127.0.0.1:8977
 node scripts/smoke-dashboard.mjs      # Node 22+ and Chromium; CHROME_BIN can select a binary
 ```
 

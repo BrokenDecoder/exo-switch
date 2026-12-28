@@ -65,7 +65,10 @@ fn check_opencode_wiring() {
     assert_eq!(v2["settings"]["baseURL"], new);
     assert_eq!(v2["settings"]["timeout"], 10000);
     assert_eq!(v2["settings"]["apiKey"], "exo-local-key");
-    assert_eq!(v2["models"], json!({(model): {"name": model}}));
+    let levels = ["low", "medium", "high"];
+    assert_eq!(v2["models"], json!({(model): {"name": model, "capabilities": {"reasoning": {"supported": true, "effort": levels}}}}));
+    let v1 = &saved["provider"]["exoproxy"]["models"][model];
+    assert_eq!(v1["variants"]["high"], json!({"reasoningEffort": "high"}));
     assert_eq!(saved["model"], format!("exoproxy/{model}"));
     assert_eq!(saved["provider"]["exoproxy"]["options"]["baseURL"], new);
     for key in ["provider", "providers"] {

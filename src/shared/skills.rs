@@ -15,7 +15,7 @@ const MAX_FILES: usize = 10_000;
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
 const DESCRIPTION_CHARS: usize = 300;
 
-fn one_at_a_time() -> MutexGuard<'static, ()> {
+pub(super) fn one_at_a_time() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -29,7 +29,7 @@ pub fn dir_of(app: &str) -> PathBuf {
 }
 
 /// A single folder name, so nothing outside the skill folders can be reached.
-fn check_name(name: &str) -> Result<(), String> {
+pub(super) fn check_name(name: &str) -> Result<(), String> {
     let mut parts = Path::new(name).components();
     let single = matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None));
     let odd = name.starts_with('.') || name.ends_with(['.', ' ']) || name.contains(['/', '\\', ':', '"', '%']);
@@ -56,7 +56,7 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-fn is_skill(dir: &Path) -> bool {
+pub(super) fn is_skill(dir: &Path) -> bool {
     dir.join("SKILL.md").is_file()
 }
 
@@ -150,8 +150,15 @@ fn adopt(name: &str) -> Result<(), String> {
     }
     let own = APPS.iter().map(|(app, _)| dir_of(app).join(name)).find(|dir| is_skill(dir));
     let from = own.ok_or_else(|| format!("No app has a skill called {name}."))?;
+    copy_in(name, &from)
+}
+
+/// Makes Exo's copy of a skill in any folder.
+pub(super) fn copy_in(name: &str, from: &Path) -> Result<(), String> {
+    check_name(name)?;
+    let copy = shared_dir().join(name);
     let unfinished = shared_dir().join(format!(".new-{}", uuid::Uuid::new_v4()));
-    let done = Copier { files: 0, bytes: 0 }.copy(&from, &unfinished).and_then(|()| {
+    let done = Copier { files: 0, bytes: 0 }.copy(from, &unfinished).and_then(|()| {
         fs::rename(&unfinished, &copy).map_err(|e| format!("Exo couldn't create {}: {e}.", copy.display()))
     });
     if done.is_err() {
@@ -181,13 +188,24 @@ fn toggle(name: &str, app: &str, on: bool) -> Result<(), String> {
     link(&shared_dir().join(name), &at)
 }
 
+/// Links whose shared copy is gone.
+pub(super) fn missing(app: &str) -> Result<Vec<String>, String> {
+    let names = names_in(&dir_of(app))?;
+    Ok(names.into_iter().filter(|name| state(app, name) == Shown::Missing).collect())
+}
+
+/// How it went for each of them.
+pub(super) fn set_each(names: &[String], app: &str, on: bool) -> Result<Vec<Result<(), String>>, String> {
+    names.iter().try_for_each(|name| check_name(name))?;
+    let _guard = one_at_a_time();
+    Ok(names.iter().map(|name| toggle(name, app, on)).collect())
+}
+
 /// Switches skills on or off for one app. With several, one that doesn't work
 /// doesn't stop the others.
 pub fn set(names: &[String], app: &str, on: bool) -> Result<String, String> {
     let app_name = app_name(app)?;
-    names.iter().try_for_each(|name| check_name(name))?;
-    let _guard = one_at_a_time();
-    let results: Vec<Result<(), String>> = names.iter().map(|n| toggle(n, app, on)).collect();
+    let results = set_each(names, app, on)?;
     let problems: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     let word = if on { "on" } else { "off" };
     match (names, problems.as_slice()) {
@@ -220,14 +238,22 @@ pub fn delete(name: &str) -> Result<String, String> {
             unlink(&dir_of(app).join(name))?;
         }
     }
+    let to = set_aside(name)?;
+    super::finder::forget(name)?;
+    Ok(format!("Removed the skill {name}. Its files are in {}", to.display()))
+}
+
+/// Moves Exo's copy to where removed skills are kept.
+pub(super) fn set_aside(name: &str) -> Result<PathBuf, String> {
+    let copy = shared_dir().join(name);
     let removed = data_dir().join("removed_skills");
     let to = removed.join(format!("{name}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S%3f")));
     let moved = fs::create_dir_all(&removed).and_then(|()| fs::rename(&copy, &to));
     moved.map_err(|e| format!("Exo couldn't move {}: {e}.", copy.display()))?;
-    Ok(format!("Removed the skill {name}. Its files are in {}", to.display()))
+    Ok(to)
 }
 
-fn names_in(dir: &Path) -> Result<Vec<String>, String> {
+pub(super) fn names_in(dir: &Path) -> Result<Vec<String>, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -237,12 +263,24 @@ fn names_in(dir: &Path) -> Result<Vec<String>, String> {
     Ok(names.filter(|n| check_name(n).is_ok()).collect())
 }
 
+/// How long a skill's text is, for skills in the usual folders.
+pub fn text_of(name: &str) -> Option<String> {
+    check_name(name).ok()?;
+    let folders = std::iter::once(shared_dir()).chain(APPS.iter().map(|(app, _)| dir_of(app)));
+    folders.into_iter().find_map(|dir| fs::read_to_string(dir.join(name).join("SKILL.md")).ok())
+}
+
 /// The description at the top of a SKILL.md, on one line.
 pub fn description(text: &str) -> String {
+    field(text, "description")
+}
+
+/// One of the values at the top of a SKILL.md, on one line.
+pub fn field(text: &str, key: &str) -> String {
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let head = text.strip_prefix("---\n").and_then(|t| t.split_once("\n---").map(|(head, _)| head));
     let mut lines = head.unwrap_or_default().lines();
-    let Some(first) = lines.find_map(|l| l.strip_prefix("description:")) else {
+    let Some(first) = lines.find_map(|l| l.strip_prefix(key)?.strip_prefix(':')) else {
         return String::new();
     };
     let first = first.trim();
@@ -256,7 +294,7 @@ pub fn description(text: &str) -> String {
     quoted.unwrap_or(line).chars().take(DESCRIPTION_CHARS).collect()
 }
 
-fn describe(dir: &Path) -> String {
+pub(super) fn describe(dir: &Path) -> String {
     let mut head = Vec::new();
     let read = fs::File::open(dir.join("SKILL.md")).and_then(|f| f.take(8192).read_to_end(&mut head));
     // A character cut in half at the end doesn't matter here.
@@ -280,8 +318,10 @@ pub fn list() -> Result<Value, String> {
             }
         }
     }
+    let origins = super::finder::origins()?;
     let rows = skills.into_iter().map(|(name, (dir, shared, states))| {
-        json!({ "name": name, "about": describe(&dir), "shared": shared, "states": states })
+        json!({ "name": name, "about": describe(&dir), "shared": shared, "states": states,
+            "from": origins.get(&name).filter(|_| shared) })
     });
     Ok(json!({ "ok": true, "skills": rows.collect::<Vec<_>>() }))
 }

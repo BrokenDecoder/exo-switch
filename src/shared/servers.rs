@@ -20,6 +20,11 @@ fn key(name: &str) -> String {
     name.replace('-', "_").to_ascii_lowercase()
 }
 
+/// Whether there is a server with this name, or one that is the same to some app.
+pub fn knows(store: &Store, name: &str) -> bool {
+    store.servers.iter().any(|s| key(&s.name) == key(name))
+}
+
 fn position(store: &Store, name: &str) -> Result<usize, String> {
     let found = store.servers.iter().position(|s| s.name == name);
     found.ok_or_else(|| format!("There is no shared server called {name}."))
@@ -60,6 +65,19 @@ pub fn save(draft: &mut Draft, old: Option<&str>, new: &Server) -> Result<String
     }
     store.save(draft)?;
     Ok(what)
+}
+
+/// `Ok(Err(reason))` if this app can't use the server, or has its own with that name.
+pub fn fits(draft: &mut Draft, name: &str, app: &str, on: bool) -> Result<Result<(), String>, String> {
+    let store = Store::load(draft)?;
+    let server = &store.servers[position(&store, name)?];
+    let had = server.apps.iter().any(|a| a == app);
+    match native::shown(draft, app, name, &server.spec, had) {
+        Shown::Own => Ok(Err(format!("{} has its own server called {name}.", app_name(app)?))),
+        Shown::Unknown => Ok(Err(format!("Exo can't read {}'s file.", app_name(app)?))),
+        _ if on => Ok(native::check(app, name, &server.spec)),
+        _ => Ok(Ok(())),
+    }
 }
 
 pub fn toggle(draft: &mut Draft, name: &str, app: &str, on: bool) -> Result<String, String> {

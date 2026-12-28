@@ -1,7 +1,7 @@
 //! A small database with every chat's title and what was said in it, so the list
 //! and the search are quick. It is only a copy: deleting it loses nothing.
 
-use super::{readers, sources, Chat, Kind, Source};
+use super::{readers, skill_use, sources, Chat, Kind, Source};
 use crate::config::{data_dir, home_dir};
 use crate::usage_sync::files::env_or;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql};
@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// Raise this when a reader changes, so old copies are made again.
-const VERSION: i64 = 1;
+const VERSION: i64 = 3;
 /// A line's number in the search table is `chat << LINE_BITS | message`.
 const LINE_BITS: i64 = 24;
 const PAGE: i64 = 40;
@@ -31,7 +31,10 @@ const TABLES: &str = "
         id TEXT NOT NULL, title TEXT, folder TEXT, started INTEGER, active INTEGER,
         messages INTEGER, UNIQUE (path, id));
     CREATE INDEX chats_active ON chats (active);
-    CREATE VIRTUAL TABLE lines USING fts5 (text, kind UNINDEXED, at UNINDEXED, tokenize = 'trigram');";
+    CREATE VIRTUAL TABLE lines USING fts5 (text, kind UNINDEXED, at UNINDEXED, tokenize = 'trigram');
+    CREATE TABLE skill_uses (chat INTEGER, name TEXT, at INTEGER, tokens INTEGER);
+    CREATE INDEX skill_uses_chat ON skill_uses (chat);
+    CREATE TABLE skill_lists (chat INTEGER PRIMARY KEY, skills INTEGER, tokens INTEGER);";
 
 fn path() -> PathBuf {
     data_dir().join("chats.db")
@@ -104,7 +107,9 @@ pub fn refresh(progress: impl Fn(usize, usize)) -> Result<(), String> {
                 while let Some((source, stamp)) =
                     changed.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                 {
-                    if send.send((source, *stamp, (source.read)(&source.path))).is_err() {
+                    // A chat that makes its reader panic must not stop the others.
+                    let chats = std::panic::catch_unwind(|| (source.read)(&source.path)).unwrap_or(None);
+                    if send.send((source, *stamp, chats)).is_err() {
                         return;
                     }
                 }
@@ -155,7 +160,26 @@ fn forget_deleted(
 fn drop_lines(db: &Connection, key: i64) -> rusqlite::Result<()> {
     let first = key << LINE_BITS;
     let last = ((key + 1) << LINE_BITS) - 1;
+    db.execute("DELETE FROM skill_uses WHERE chat = ?1", [key])?;
+    db.execute("DELETE FROM skill_lists WHERE chat = ?1", [key])?;
     db.execute("DELETE FROM lines WHERE rowid BETWEEN ?1 AND ?2", [first, last]).map(|_| ())
+}
+
+fn store_skills(db: &Connection, key: i64, chat: &Chat) -> rusqlite::Result<()> {
+    for used in skill_use::find(&chat.messages).into_iter().map(skill_use::without_other_output) {
+        let at = if used.at > 0 { used.at } else { chat.active };
+        db.execute(
+            "INSERT INTO skill_uses (chat, name, at, tokens) VALUES (?1, ?2, ?3, ?4)",
+            params![key, used.name, at, used.tokens],
+        )?;
+    }
+    if let Some(list) = chat.skill_list.clone().or_else(|| skill_use::listed(&chat.messages)) {
+        db.execute(
+            "INSERT INTO skill_lists (chat, skills, tokens) VALUES (?1, ?2, ?3)",
+            params![key, list.skills, list.tokens],
+        )?;
+    }
+    Ok(())
 }
 
 fn store(
@@ -176,21 +200,20 @@ fn store(
         let before = old.remove(&chat.id);
         // A database app has every chat in one file, so most didn't change.
         let same = chats.len() > 1 && before.is_some_and(|(_, a, n)| (a, n) == (chat.active, count));
-        tx.execute(
+        let key: i64 = tx.query_row(
             "INSERT INTO chats (path, app, id, title, folder, started, active, messages)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (path, id) DO UPDATE SET title = excluded.title, folder = excluded.folder,
-                started = excluded.started, active = excluded.active, messages = excluded.messages",
+                started = excluded.started, active = excluded.active, messages = excluded.messages
+             RETURNING key",
             params![path, source.app, chat.id, chat.title, chat.folder, chat.started, chat.active, count],
+            |r| r.get(0),
         )?;
         if same {
             continue;
         }
-        let key: i64 = match before {
-            Some((key, ..)) => key,
-            None => tx.last_insert_rowid(),
-        };
         drop_lines(&tx, key)?;
+        store_skills(&tx, key, chat)?;
         let mut add =
             tx.prepare_cached("INSERT INTO lines (rowid, text, kind, at) VALUES (?1, ?2, ?3, ?4)")?;
         for (i, message) in chat.messages.iter().enumerate().take(1 << LINE_BITS) {
@@ -231,6 +254,8 @@ pub struct Query {
     pub text: String,
     pub app: String,
     pub folder: String,
+    /// Keep the chats of one folder together, the folder used last first.
+    pub by_folder: bool,
     pub page: i64,
 }
 
@@ -344,9 +369,10 @@ fn find(db: &Connection, query: &Query) -> rusqlite::Result<Page> {
     )?;
     let pages = ((total + PAGE - 1) / PAGE).max(1);
     let page = query.page.clamp(1, pages);
+    let order = if query.by_folder { "max(active) OVER (PARTITION BY folder) DESC, folder, " } else { "" };
     let sql = format!(
         "{with} SELECT key, app, id, title, folder, started, active, messages, coalesce(hits, 0)
-         {from} ORDER BY active DESC, key DESC LIMIT {PAGE} OFFSET {}",
+         {from} ORDER BY {order}active DESC, key DESC LIMIT {PAGE} OFFSET {}",
         (page - 1) * PAGE
     );
     let mut rows: Vec<Row> = db

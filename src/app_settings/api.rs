@@ -91,14 +91,21 @@ pub async fn set_models(
     Path(app): Path<String>,
     Json(ids): Json<Vec<String>>,
 ) -> Response {
-    let result = if app == "codex" {
-        state.update_config(|cfg| super::models::set(&app, cfg, &ids, cfg.restart_codex_on_switch))
+    let result = give(&state, &app, &ids);
+    answer(&state, result)
+}
+
+fn give(state: &AppState, app: &str, ids: &[String]) -> Result<String, String> {
+    if app == "codex" {
+        state.update_config(|cfg| {
+            let restart = cfg.restart_codex_on_switch;
+            super::models::set(app, cfg, ids, restart)
+        })
     } else {
         let mut cfg = (*state.config_snapshot()).clone();
         let restart = cfg.restart_codex_on_switch;
-        super::models::set(&app, &mut cfg, &ids, restart)
-    };
-    answer(&state, result)
+        super::models::set(app, &mut cfg, ids, restart)
+    }
 }
 
 pub async fn undo(State(state): State<Arc<AppState>>, Path(app): Path<String>) -> Response {

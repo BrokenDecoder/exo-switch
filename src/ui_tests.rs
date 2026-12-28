@@ -5,14 +5,25 @@ use std::collections::BTreeSet;
 
 const PAGE: &str = include_str!("../ui/index.html");
 const SERVER: &str = include_str!("main.rs");
-const SCRIPTS: [&str; 7] = [
+const SCRIPTS: [&str; 18] = [
     include_str!("../ui/exa.js"),
     include_str!("../ui/fx.js"),
     include_str!("../ui/dubias.js"),
+    include_str!("../ui/dubias-ask.js"),
+    include_str!("../ui/edge-light.js"),
+    include_str!("../ui/tool-scan.js"),
     include_str!("../ui/usage.js"),
     include_str!("../ui/settings.js"),
     include_str!("../ui/chats.js"),
     include_str!("../ui/tools.js"),
+    include_str!("../ui/skill-finder.js"),
+    include_str!("../ui/thinking.js"),
+    include_str!("../ui/app-rail.js"),
+    include_str!("../ui/wire-map.js"),
+    include_str!("../ui/wire-board.js"),
+    include_str!("../ui/wire-rules.js"),
+    include_str!("../ui/skill-use.js"),
+    include_str!("../ui/app-plugins.js"),
 ];
 
 fn found(pattern: &str, text: &str) -> BTreeSet<String> {
@@ -68,7 +79,7 @@ fn buttons_and_fields_call_functions_that_exist() {
 #[test]
 fn usage_and_settings_only_use_elements_on_the_page() {
     let ids: BTreeSet<_> = ids().into_iter().collect();
-    for script in [SCRIPTS[3], SCRIPTS[4]] {
+    for script in [include_str!("../ui/usage.js"), include_str!("../ui/settings.js")] {
         for id in found(r#"(?:byId|getElementById|\bel|show|select)\('([\w-]+)'[,)]"#, script) {
             assert!(ids.contains(&id), "#{id} isn't on the page");
         }

@@ -656,6 +656,28 @@ fn opencode_object<'a>(parent: &'a mut Value, key: &str) -> Result<&'a mut Value
     Ok(value)
 }
 
+/// Whether an address is Exo's route for this provider, on any port.
+fn is_route_of(url: &str, pid: &str) -> bool {
+    url.split_once("/p/").is_some_and(|(_, rest)| rest.split('/').next() == Some(pid))
+}
+
+/// A model as OpenCode lists it, with the thinking levels to choose from there. One
+/// that got its level in Exo has nothing to choose.
+fn opencode_model(id: &str, v2: bool) -> Value {
+    let mut entry = json!({ "name": model_label(id) });
+    if crate::aggregation::thinking(id).is_some() || !crate::thinking::can_think(id) {
+        return entry;
+    }
+    let levels = crate::thinking::COMMON;
+    if v2 {
+        entry["capabilities"] = json!({ "reasoning": { "supported": true, "effort": levels } });
+    } else {
+        entry["reasoning"] = json!(true);
+        entry["variants"] = levels.iter().map(|l| (l.to_string(), json!({ "reasoningEffort": l }))).collect();
+    }
+    entry
+}
+
 pub fn wire_opencode(
     cfg: &ProxyConfig,
     target_pid: Option<&str>,
@@ -686,10 +708,6 @@ pub fn wire_opencode(
     // Desktop resolves V2 first. Keep the V1 CLI route in sync where it already
     // exists or the file has no V2 providers, without adding it to V2-only files.
     let legacy = data.get("providers").is_none() || data["provider"].get("exoproxy").is_some();
-    let models: serde_json::Map<String, Value> = harness_models
-        .iter()
-        .map(|m| (m.clone(), json!({ "name": model_label(m) })))
-        .collect();
     for (section, settings, package_key, package) in [
         (
             "providers",
@@ -704,12 +722,24 @@ pub fn wire_opencode(
         }
         let providers = opencode_object(&mut data, section)?;
         let exo = opencode_object(providers, "exoproxy")?;
-        exo[package_key] = json!(package);
+        let same_provider = exo[settings]["baseURL"].as_str().is_some_and(|url| is_route_of(url, &pid));
+        if !same_provider || !exo[package_key].is_string() {
+            exo[package_key] = json!(package);
+        }
+        let models: serde_json::Map<String, Value> = harness_models
+            .iter()
+            .map(|m| {
+                let kept = exo["models"].get(m).filter(|entry| {
+                    (same_provider || is_qualified(m)) && entry.as_object().is_some_and(|e| e.keys().any(|k| k != "name"))
+                });
+                (m.clone(), kept.cloned().unwrap_or_else(|| opencode_model(m, section == "providers")))
+            })
+            .collect();
         exo["name"] = json!(format!("Exo Switch ({display_name})"));
         let options = opencode_object(exo, settings)?;
         options["baseURL"] = json!(local_url);
         options["apiKey"] = json!("exo-local-key");
-        exo["models"] = Value::Object(models.clone());
+        exo["models"] = Value::Object(models);
     }
     if let Some(m) = &target_model {
         data["model"] = json!(format!("exoproxy/{m}"));
@@ -797,6 +827,9 @@ pub fn wire_cli_env(
 }
 
 pub fn restart_codex_desktop_app() {
+    if crate::config::sandboxed() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -927,6 +960,9 @@ if (-not $launched) {
 /// or DeepSeek Harness Desktop) without ever touching terminal/CLI processes.
 /// Returns true if a desktop launch/restart was dispatched for this harness kind.
 pub fn restart_harness_desktop_app(kind: &str) -> bool {
+    if crate::config::sandboxed() {
+        return false;
+    }
     if kind.eq_ignore_ascii_case("codex") {
         restart_codex_desktop_app();
         return true;

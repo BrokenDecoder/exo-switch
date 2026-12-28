@@ -1,6 +1,7 @@
 //! Reads the apps that keep one file per chat. The formats were learned from
 //! CC Switch's session readers (see THIRD_PARTY_NOTICES.md).
 
+use super::skill_use::{tokens, Listed};
 use super::{Chat, Kind, Message};
 use crate::usage_sync::files::{json_lines, millis, plain_text};
 use serde_json::Value;
@@ -207,6 +208,18 @@ pub fn claude(path: &Path) -> Option<Vec<Chat>> {
         match kind {
             "custom-title" => named = own(&line["customTitle"]).or(named),
             "ai-title" => suggested = own(&line["aiTitle"]).or(suggested),
+            // Claude Code writes down which skills it told the model about.
+            "attachment" if line["attachment"]["type"] == "skill_listing" => {
+                let list = &line["attachment"];
+                let before = match list["isInitial"] == true {
+                    true => Default::default(),
+                    false => chat.skill_list.take().unwrap_or_default(),
+                };
+                chat.skill_list = Some(Listed {
+                    skills: before.skills + list["skillCount"].as_i64().unwrap_or(0),
+                    tokens: before.tokens + tokens(list["content"].as_str().unwrap_or("")),
+                });
+            }
             "relocated" => moved = own(&line["relocatedCwd"]).or(moved),
             "user" | "assistant" if line["isSidechain"] != true => {
                 chat.folder = chat.folder.take().or_else(|| own(&line["cwd"]));
@@ -269,6 +282,7 @@ pub fn gemini(path: &Path) -> Option<Vec<Chat>> {
         started: time(&doc["startTime"]),
         active: time(&doc["lastUpdated"]),
         messages: log.0,
+        ..Chat::default()
     })
 }
 
@@ -453,6 +467,7 @@ pub fn kimi(path: &Path) -> Option<Vec<Chat>> {
         started: time(&state["createdAt"]),
         active: time(&state["updatedAt"]),
         messages: log.0,
+        ..Chat::default()
     })
 }
 
@@ -513,5 +528,6 @@ pub fn grok(path: &Path) -> Option<Vec<Chat>> {
         started: time(&about["created_at"]),
         active: active.into_iter().find(|t| *t > 0).unwrap_or(0),
         messages: log.0,
+        ..Chat::default()
     })
 }

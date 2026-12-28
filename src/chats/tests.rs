@@ -485,6 +485,174 @@ fn the_list_is_paged_and_filtered() {
 }
 
 #[test]
+fn chats_can_be_grouped_by_folder() {
+    run("chats_can_be_grouped_by_folder", || {
+        let home = fresh_profile();
+        for (id, day, folder) in [("a", 1, "D:\\one"), ("e", 2, "D:\\two"), ("b", 3, "D:\\two"), ("c", 4, "D:\\one"), ("d", 5, "D:\\two")] {
+            let mut line = said("user", &format!("2026-12-0{day}T10:00:00Z"), id);
+            line["cwd"] = folder.into();
+            write(&claude_path(&home, id), &lines(&[line]));
+        }
+        assert_eq!(titles(&find("")), ["d", "c", "b", "e", "a"]);
+        let grouped = search(&Query { by_folder: true, ..Query::default() }).unwrap();
+        assert_eq!(titles(&grouped), ["d", "b", "e", "c", "a"]);
+    });
+}
+
+#[test]
+fn skills_that_were_used_are_counted() {
+    use super::Message;
+    let say = |kind, tool: Option<&str>, text: &str| Message { kind, at: 5, tool: tool.map(str::to_string), text: text.to_string() };
+    let uses = |all: &[Message]| -> Vec<(String, i64)> { super::skill_use::find(all).into_iter().map(|u| (u.name, u.tokens)).collect() };
+    let one = |name: &str, tokens: i64| vec![(name.to_string(), tokens)];
+    let body = "x".repeat(400);
+
+    // Claude Code: a call, a short answer, then the text. Also typed by the user as /name.
+    let note = format!("Base directory for this skill: C:\\me\\skills\\review\n\n{body}");
+    let call = say(Kind::Tool, Some("Skill"), r#"{"skill":"tools:review"}"#);
+    let size = super::skill_use::tokens(&note);
+    assert_eq!(uses(&[call.clone(), say(Kind::Result, None, "Launching skill"), say(Kind::Note, None, &note)]), one("tools:review", size));
+    assert_eq!(uses(&[say(Kind::Note, None, &note)]), one("review", size));
+    assert_eq!(uses(&[call, say(Kind::Result, None, "Unknown skill: tools:review")]), []);
+    // Codex: chosen by the user, or read with a command, here in two pieces.
+    let codex = say(Kind::Note, None, &format!("<skill>\n<name>plan</name>\n{body}\n</skill>"));
+    assert_eq!(uses(&[codex])[0].0, "plan");
+    let cat = say(Kind::Tool, Some("exec"), r#"{"cmd":"cat 'C:\\\\me\\\\skills\\\\plan\\\\SKILL.md'"}"#);
+    let other = say(Kind::Tool, Some("exec"), r#"{"cmd":"ls"}"#);
+    let text = say(Kind::Result, None, &body);
+    assert_eq!(uses(&[other, cat.clone(), say(Kind::Result, None, "a long list of files"), text.clone(), cat.clone(), text.clone()]), one("plan", 200));
+    let ask = say(Kind::User, None, "again");
+    assert_eq!(uses(&[cat.clone(), text.clone(), ask, cat, text.clone()]).len(), 2);
+    // OpenCode and Gemini CLI have a tool that answers with the text.
+    for (tool, input) in [("skill", r#"{"name":"plan"}"#), ("activate_skill", r#"{"name":"plan"}"#)] {
+        assert_eq!(uses(&[say(Kind::Tool, Some(tool), input), text.clone()]), one("plan", 100));
+    }
+    // Writing a skill, looking for all of them, or talking about one isn't using it.
+    for (tool, input) in [("Write", r#"{"file_path":"/s/plan/SKILL.md"}"#), ("exec", "apply_patch /s/plan/SKILL.md"), ("exec", "ls skills/*/SKILL.md"), ("exec", "cat SKILL.md"), ("exec", "Get-Content $name/SKILL.md"), ("skill", "{}")] {
+        assert_eq!(uses(&[say(Kind::Tool, Some(tool), input), text.clone()]), [], "{tool} {input}");
+    }
+    assert_eq!(uses(&[say(Kind::User, None, "read /s/plan/SKILL.md")]), []);
+}
+
+#[test]
+fn skill_counts_follow_the_chats() {
+    run("skill_counts_follow_the_chats", || {
+        let home = fresh_profile();
+        let now = chrono::Utc::now();
+        let chat = |id: &str, days: i64, list: usize| {
+            let at = (now - chrono::Duration::days(days)).to_rfc3339();
+            let list = json!({ "type": "attachment", "timestamp": at, "attachment": { "type": "skill_listing", "isInitial": true, "skillCount": list, "content": "abcd".repeat(list) } });
+            let more = json!({ "type": "attachment", "timestamp": at, "attachment": { "type": "skill_listing", "isInitial": false, "skillCount": 1, "content": "abcd" } });
+            let mut call = said("assistant", &at, "");
+            call["message"]["content"] = json!([{ "type": "tool_use", "id": "t", "name": "Skill", "input": { "skill": "plan" } }]);
+            write(&claude_path(&home, id), &lines(&[list, said("user", &at, "Hi"), call, more]));
+        };
+        let look = |days: i64| {
+            refresh(|_, _| {}).unwrap();
+            super::skill_use::overview(&super::skill_use::Ask { days }).unwrap()
+        };
+        chat("new", 1, 10);
+        chat("old", 20, 500);
+        let all = look(0);
+        assert_eq!((all.used.len(), all.used[0].calls, all.used[0].app.as_str()), (1, 2, "claude"));
+        assert_eq!(look(7).used[0].calls, 1);
+        // The newest chat says what is sent now.
+        assert_eq!((all.sent.len(), all.sent[0].skills, all.sent[0].tokens), (1, 11, 11));
+        fs::remove_file(claude_path(&home, "old")).unwrap();
+        assert_eq!(look(0).used[0].calls, 1);
+        // Reading the same chat again doesn't count it twice.
+        chat("new", 1, 12);
+        let again = look(0);
+        assert_eq!((again.used[0].calls, again.sent[0].skills), (1, 13));
+    });
+}
+
+#[test]
+fn a_command_that_reads_more_than_the_skill_counts_only_the_skill() {
+    run("a_command_that_reads_more_than_the_skill_counts_only_the_skill", || {
+        let home = fresh_profile();
+        write(&home.join(".codex/skills/plan/SKILL.md"), &"word ".repeat(40));
+        let used = |name: &str, command| super::skill_use::without_other_output(super::skill_use::Use { name: name.into(), at: 1, tokens: 9000, command }).tokens;
+        assert_eq!(used("plan", true), super::skill_use::tokens(&"word ".repeat(40)));
+        assert_eq!((used("plan", false), used("gone", true), used("../plan", true)), (9000, 9000, 9000));
+    });
+}
+
+/// Cuts, swaps and doubles pieces of real-looking chats. No reader may crash on them.
+#[test]
+fn damaged_chats_never_crash() {
+    run("damaged_chats_never_crash", || {
+        let home = fresh_profile();
+        let at = "2026-12-01T10:00:00Z";
+        let mut call = said("assistant", at, "");
+        call["message"]["content"] = json!([{ "type": "tool_use", "id": "t", "name": "exec", "input": { "cmd": "cat ü/plan/SKILL.md $x/SKILL.md" } }]);
+        let note = said("user", at, "Base directory for this skill: /s/ü\n<skill><name>é</name>");
+        let list = json!({ "type": "attachment", "attachment": { "type": "skill_listing", "skillCount": -1, "content": [1] } });
+        let good = lines(&[said("user", at, "Hi €"), call, note, list]).into_bytes();
+        let path = claude_path(&home, "x");
+        let mut seed = 7usize;
+        let mut pick = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n.max(1)
+        };
+        for _ in 0..400 {
+            let mut bytes = good.clone();
+            for _ in 0..=pick(4) {
+                let (a, b) = (pick(bytes.len()), pick(bytes.len()));
+                match pick(3) {
+                    0 => bytes.truncate(a.max(1)),
+                    1 => bytes.swap(a, b),
+                    _ => bytes.extend_from_within(a.min(b)..a.max(b)),
+                }
+            }
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            for source in sources() {
+                for chat in (source.read)(&source.path).unwrap_or_default() {
+                    super::skill_use::find(&chat.messages);
+                    super::skill_use::listed(&chat.messages);
+                }
+            }
+        }
+        refresh(|_, _| {}).unwrap();
+    });
+}
+
+#[test]
+fn a_chat_is_saved_whole() {
+    run("a_chat_is_saved_whole", || {
+        let home = fresh_profile();
+        let long = "é".repeat(150_000);
+        let ask = said("user", "2026-12-01T10:00:00Z", "Fix: the \"login\" / page?\nIt fails");
+        let mut tool = said("assistant", "2026-12-01T10:00:01Z", "");
+        tool["message"]["content"] = json!([
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "echo ````" } },
+            { "type": "text", "text": long }
+        ]);
+        write(&claude_path(&home, "a"), &lines(&[ask, tool]));
+        let key = find("").chats[0].key;
+        let save = |body: Value| super::export::export(&serde_json::from_value(body).unwrap());
+
+        let talk = save(json!({ "key": key })).unwrap();
+        let (name, text) = (talk["name"].as_str().unwrap(), talk["text"].as_str().unwrap());
+        assert_eq!(name, "2026-12-01 Fix the login page It fails.md");
+        assert!(text.starts_with("# Fix: the \"login\" / page? It fails\n\nClaude Code · "), "{}", &text[..80]);
+        assert!(text.contains(&long) && text.contains("## You · ") && !text.contains("Bash"));
+
+        let steps = save(json!({ "key": key, "steps": true })).unwrap();
+        let text = steps["text"].as_str().unwrap();
+        // The command has four backticks, so its block needs five.
+        assert!(text.contains("**Bash**\n\n`````\n"));
+        let data = save(json!({ "key": key, "steps": true, "json": true })).unwrap();
+        assert!(data["name"].as_str().unwrap().ends_with(".json"));
+        let all: Value = serde_json::from_str(data["text"].as_str().unwrap()).unwrap();
+        assert_eq!((all["messages"].as_array().unwrap().len(), &all["messages"][1]["tool"]), (3, &json!("Bash")));
+
+        assert!(save(json!({ "key": key + 1 })).is_err());
+    });
+}
+
+#[test]
 fn a_chat_opens_at_its_end_or_at_a_message() {
     run("a_chat_opens_at_its_end_or_at_a_message", || {
         let home = fresh_profile();
@@ -574,13 +742,17 @@ fn damaged_files_never_stop_the_list() {
 #[ignore = "reads the real chats on this computer"]
 fn real_chats() {
     let start = std::time::Instant::now();
-    let mut per_app = std::collections::BTreeMap::<&str, (usize, usize, usize)>::new();
+    let mut per_app = std::collections::BTreeMap::<&str, (usize, usize, usize, usize, i64)>::new();
     for source in sources() {
         let chats = (source.read)(&source.path);
         let entry = per_app.entry(source.app).or_default();
         entry.0 += 1;
         entry.1 += chats.as_ref().map_or(0, Vec::len);
         entry.2 += chats.iter().flatten().map(|c| c.messages.len()).sum::<usize>();
+        for used in chats.iter().flatten().flat_map(|c| super::skill_use::find(&c.messages)).map(super::skill_use::without_other_output) {
+            entry.3 += 1;
+            entry.4 += used.tokens;
+        }
     }
-    println!("{per_app:?} (files, chats, messages) in {:?}", start.elapsed());
+    println!("{per_app:?} (files, chats, messages, skill uses, their tokens) in {:?}", start.elapsed());
 }

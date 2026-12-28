@@ -537,6 +537,10 @@ pub fn responses_to_chat_completions(body: &[u8]) -> Option<Bytes> {
             out.insert("top_p".into(), top_p.clone());
         }
     }
+    // The older DeepSeek reasoners always think, and take no level.
+    if let Some(effort) = parsed.pointer("/reasoning/effort").filter(|v| v.is_string() && !ds_reasoner) {
+        out.insert("reasoning_effort".into(), effort.clone());
+    }
     if let Some(user) = obj.get("user") {
         out.insert("user".into(), user.clone());
     }
@@ -1322,13 +1326,7 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
     out.insert("max_tokens".into(), json!(max_tok));
     let stream = obj.get("stream").and_then(|v| v.as_bool()).unwrap_or(false);
     out.insert("stream".into(), json!(stream));
-    let model_low = model.to_ascii_lowercase();
-    let is_adaptive_claude = model_low.contains("claude")
-        && (model_low.contains("-4-6")
-            || model_low.contains("-4.6")
-            || model_low.contains("-5-")
-            || model_low.contains("-5.")
-            || model_low.ends_with("-5"));
+    let is_adaptive_claude = crate::thinking::is_adaptive_claude(model);
     let mut thinking_on = false;
     if let Some(effort_raw) = obj
         .get("reasoning")
@@ -1340,12 +1338,7 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
             // Claude 4.6 / 5.x (including 5.6) prefer adaptive thinking; map "none"
             // to adaptive "low" instead of `thinking: disabled` so strict relays
             // and 5.6 models don't reject the request.
-            let mapped = match effort.as_str() {
-                "none" | "minimal" | "low" => "low",
-                "high" => "high",
-                "xhigh" | "max" => "max",
-                _ => "medium",
-            };
+            let mapped = crate::thinking::claude_effort(&effort);
             out.insert("thinking".into(), json!({ "type": "adaptive" }));
             out.insert("output_config".into(), json!({ "effort": mapped }));
             thinking_on = true;

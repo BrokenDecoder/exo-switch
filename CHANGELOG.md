@@ -3,8 +3,28 @@
 ## Unreleased
 
 - Connect an app to models from several providers at once, undo changes to its settings step by step, or remove Exo from it.
+- Pick how hard each model thinks when giving it to an app. Exo writes the level into every request, and tries a lower one if a provider refuses it.
+- Offer low, medium and high thinking in OpenCode, and keep your own model settings and adapter there when the same provider is connected again (#14).
+- Keep the thinking level when a Responses request goes to a Chat Completions provider (#14).
+- Stop showing Exo's own address and "Proxy On" in the window. Pause and copy the address under Apps.
+- The Routing page shows which app uses which model from which provider, with requests moving along the lines. Click an app, model or provider to follow it.
+- Choose round, slight or square corners for the whole window under Appearance. Labels are plain text instead of pills, and dropdown lists match the rest of the page.
+- Wire apps on the Providers page: providers on the left, then models, then the rules each app adds (ECC, instructions, skills, agents, MCP servers, hooks) and Exo's own, then apps, with lines between them. Click an app, tick models from any provider, pick a thinking level for each, and save. This replaces "Use in Codex" and the app buttons.
+- Say why a model, provider or app can't be used, right where it is listed.
+- Read chats with code blocks and grouped by day or folder, hide the steps in between, copy a message or the whole chat, and save it as Markdown or JSON.
+- See which skills were really called, in which app and how many tokens they added, and how many tokens each app spends on its list of skills.
+- Choose how many prompts Dubias sends (1, 2 or 3) and whether they go together or one by one, for providers with limits.
+- Compare up to six providers and models with one prompt, side by side.
+- Settings has one clear layout with plain words, and a change Exo can't save is no longer shown as saved.
+- Choose the light around the window while Exo works: a flowing frame, the classic ring, or off.
+- **On this PC** in Tools scans for skills, MCP servers and plugins that other programs, projects and plugins already have. Tick what you want in Exo; the originals stay as they are.
+- Sync puts everything that is switched on under Tools back into the apps.
+- Tools is a table with one column for each app. Tick single apps, or switch something in every app or everything in one app with one click.
 - Add a searchable list of provider presets.
 - Add Usage, Chats and Tools pages, and split Wiring & Engine into Apps and Settings.
+- Find, install and update skills from GitHub repositories and skills.sh, for any app.
+- Install, switch, update and remove the plugins of Claude Code, Codex, Grok Build, MCode, OpenClaw and Pi, and choose their marketplaces.
+- Add `scripts/demo.mjs`, which runs Exo with made-up data to work on the page.
 - Keep headers, unrelated settings and newer options when importing an older settings file, and say so when settings cannot be saved.
 
 - Synchronize OpenCode V2 and existing legacy routes and preserve malformed configs for manual repair (#12, fixes #10).

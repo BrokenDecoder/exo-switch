@@ -3,13 +3,16 @@
 
 mod api;
 mod databases;
+mod export;
 mod index;
 mod readers;
 mod resume;
+mod skill_use;
 #[cfg(test)]
 mod tests;
 
-pub use api::{list, open, read};
+pub use api::{list, open, read, save, skills};
+pub use resume::on_path;
 
 use crate::config::{dsh_home_dir, home_dir};
 use crate::harnesses::{kimi_config_path, mcode_config_path, omp_agent_dir, pi_agent_dir};
@@ -67,6 +70,8 @@ pub struct Chat {
     pub started: i64,
     pub active: i64,
     pub messages: Vec<Message>,
+    /// The list of skills the app sent along, where it says so.
+    skill_list: Option<skill_use::Listed>,
 }
 
 impl Chat {

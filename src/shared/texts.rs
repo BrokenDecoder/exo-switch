@@ -46,6 +46,13 @@ fn split(text: &str) -> (String, &str) {
     (format!("{before}{gap}{after}"), &text[start..end])
 }
 
+/// Whether the app has text of the user's own, and the block that belongs to CC Switch.
+pub(super) fn parts(draft: &mut Draft, app: &str) -> Result<(bool, String), String> {
+    let text = draft.read(&file(app), Format::Text)?.unwrap_or_default();
+    let (own, block) = split(&text);
+    Ok((!own.trim_start_matches('\u{feff}').trim().is_empty(), block.to_string()))
+}
+
 fn same(a: &str, b: &str) -> bool {
     let clean = |t: &str| t.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string();
     clean(a) == clean(b)
@@ -196,19 +203,24 @@ pub fn copy(draft: &mut Draft, app: &str) -> Result<String, String> {
     Ok(format!("Added {app_name}'s instructions"))
 }
 
+/// `ours` is the text Exo put there, if any.
+pub(super) fn state(draft: &mut Draft, app: &str, ours: Option<&str>) -> Shown {
+    match (live(draft, app), ours) {
+        (Err(_), _) => Shown::Unknown,
+        (Ok(None), None) => Shown::Off,
+        (Ok(None), Some(_)) => Shown::Missing,
+        (Ok(Some(_)), None) => Shown::Own,
+        (Ok(Some(now)), Some(text)) if same(&now, text) => Shown::On,
+        _ => Shown::Changed,
+    }
+}
+
 pub fn list(draft: &mut Draft, store: &Store) -> Value {
     let mut states = std::collections::BTreeMap::new();
     let mut waiting = Vec::new();
     for (app, _) in APPS {
         let ours = active(store, app).map(|i| store.instructions[i].text.as_str());
-        let state = match (live(draft, app), ours) {
-            (Err(_), _) => Shown::Unknown,
-            (Ok(None), None) => Shown::Off,
-            (Ok(None), Some(_)) => Shown::Missing,
-            (Ok(Some(_)), None) => Shown::Own,
-            (Ok(Some(now)), Some(text)) if same(&now, text) => Shown::On,
-            _ => Shown::Changed,
-        };
+        let state = state(draft, app, ours);
         if matches!(state, Shown::Own | Shown::Changed) {
             waiting.push(*app);
         }

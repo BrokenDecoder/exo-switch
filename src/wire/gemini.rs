@@ -428,7 +428,7 @@ fn gemini_generation(model: &str) -> Option<u32> {
 
 /// The reasoning setting for a Gemini model: 2.5 takes a token budget, and
 /// 3 and later a level. Sending both is an error.
-fn thinking_config(model: &str, effort: &str) -> Value {
+pub fn thinking_config(model: &str, effort: &str) -> Value {
     if gemini_generation(model).is_some_and(|generation| generation >= 3) {
         let level = match effort {
             "none" | "minimal" => "minimal",

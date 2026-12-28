@@ -552,6 +552,70 @@ fn both_opencode_layouts_connect_and_go_back() {
     });
 }
 
+/// Settings the user gave a model stay when the same provider is connected again.
+#[test]
+fn opencode_keeps_model_settings_for_the_same_provider() {
+    isolated("tests::opencode_keeps_model_settings_for_the_same_provider", || {
+        fresh_profile();
+        let path = opencode_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let read = || serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&path).unwrap()).unwrap();
+        let connect = |pid: &str, models: &[&str]| {
+            apply("opencode", || wiring::wire_opencode(&test_config(), Some(pid), Some(models[0]), false, &ids(models))).unwrap()
+        };
+        let own = json!({ "name": "My model", "limit": { "context": 1050000 },
+            "capabilities": { "reasoning": { "effort": ["low", "xhigh", "max"] } } });
+        let layouts = [("providers", "settings", "package", "@opencode/ai/providers/openai/responses"),
+            ("provider", "options", "npm", "@ai-sdk/openai")];
+        // Another port than now: Exo may get a new one, and it's still the same provider.
+        let mut before = json!({});
+        for (section, settings, key, package) in layouts {
+            before[section] = json!({ "exoproxy": { key: package,
+                settings: { "baseURL": "http://127.0.0.1:1/p/one/v1/", "timeout": 5 },
+                "models": { "gpt-a": own, "gone": own, "odd": 5 } } });
+        }
+        fs::write(&path, before.to_string()).unwrap();
+        connect("one", &["gpt-a", "gpt-new", "odd"]);
+        let saved = read();
+        for (section, settings, key, package) in layouts {
+            let exo = &saved[section]["exoproxy"];
+            assert_eq!(exo[key], package, "{section}");
+            assert_eq!(exo["models"]["gpt-a"], own);
+            assert_eq!(exo["models"].as_object().unwrap().len(), 3, "{exo}");
+            for new in ["gpt-new", "odd"] {
+                assert_eq!(exo["models"][new]["name"], new);
+                assert!(exo["models"][new].get(if section == "providers" { "capabilities" } else { "variants" }).is_some());
+            }
+            assert_eq!(exo[settings]["timeout"], 5);
+            assert_ne!(exo[settings]["baseURL"], "http://127.0.0.1:1/p/one/v1/", "the route is still updated");
+        }
+        connect("one", &["gpt-a", "gpt-new", "odd"]);
+        assert_eq!(read(), saved);
+
+        // Another provider may not support the same things.
+        connect("two", &["gpt-a"]);
+        for (section, _, key, package) in layouts {
+            let exo = &read()[section]["exoproxy"];
+            assert_ne!(exo[key], package);
+            assert_eq!((exo["models"]["gpt-a"]["name"].as_str(), exo["models"]["gpt-a"].get("limit")), (Some("gpt-a"), None));
+        }
+
+        // A combined list names the provider in each model, whichever comes first.
+        let (first, second) = ("exo/one/a", "exo/two/b");
+        connect("one", &[first, second]);
+        let mut edited = read();
+        edited["providers"]["exoproxy"]["models"][second] = own.clone();
+        fs::write(&path, edited.to_string()).unwrap();
+        connect("two", &[second, first]);
+        assert_eq!(read()["providers"]["exoproxy"]["models"][second], own);
+
+        // With a level picked in Exo, or a model that can't think, there is nothing to choose.
+        connect("one", &["exo/one@high/a", "exo/one/gpt-4o"]);
+        assert_eq!(read()["providers"]["exoproxy"]["models"], json!({
+            "exo/one@high/a": { "name": "a (one, high)" }, "exo/one/gpt-4o": { "name": "gpt-4o (one)" } }));
+    });
+}
+
 fn ids(all: &[&str]) -> Vec<String> {
     all.iter().map(|id| id.to_string()).collect()
 }

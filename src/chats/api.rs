@@ -1,7 +1,8 @@
 //! What the Chats page asks for. Only the dashboard on this computer gets in.
 
 use super::index::{self, Query};
-use super::{resume, sources, Kind, Message};
+use super::export::{export, Export};
+use super::{resume, sources, Chat, Kind, Message};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -75,6 +76,18 @@ async fn in_background(work: impl FnOnce() -> Result<Value, String> + Send + 'st
     answer(done.unwrap_or_else(|_| Err("Exo couldn't read this chat.".to_string())))
 }
 
+/// Which skills were called. The page asks again and again, so new calls show up soon.
+pub async fn skills(Json(ask): Json<super::skill_use::Ask>) -> Response {
+    in_background(move || {
+        update_soon();
+        let mut body = serde_json::to_value(super::skill_use::overview(&ask)?).map_err(|e| e.to_string())?;
+        body["ok"] = true.into();
+        body["reading"] = with_job(|job| job.running).into();
+        Ok(body)
+    })
+    .await
+}
+
 pub async fn list(Json(query): Json<Query>) -> Response {
     in_background(move || {
         update_soon();
@@ -114,8 +127,13 @@ fn shorten(message: &Message) -> Value {
     out
 }
 
-pub(super) fn read_chat(ask: &Read) -> Result<Value, String> {
-    let (row, path) = index::get(ask.key)?;
+/// Said by a person or a model, rather than done in between.
+pub(super) fn spoken(message: &Message) -> bool {
+    matches!(message.kind, Kind::User | Kind::Assistant)
+}
+
+pub(super) fn load(key: i64) -> Result<(index::Row, Chat), String> {
+    let (row, path) = index::get(key)?;
     let source = sources()
         .into_iter()
         .find(|s| s.app == row.app && s.path == path)
@@ -126,6 +144,11 @@ pub(super) fn read_chat(ask: &Read) -> Result<Value, String> {
         .into_iter()
         .find(|c| c.id == row.id)
         .ok_or("This chat isn't there any more.")?;
+    Ok((row, chat))
+}
+
+pub(super) fn read_chat(ask: &Read) -> Result<Value, String> {
+    let (row, chat) = load(ask.key)?;
     let total = chat.messages.len();
     let limit = ask.limit.unwrap_or(MESSAGES).clamp(1, MAX_MESSAGES);
     let from = ask.from.unwrap_or_else(|| total.saturating_sub(limit)).min(total);
@@ -141,6 +164,10 @@ pub(super) fn read_chat(ask: &Read) -> Result<Value, String> {
 
 pub async fn read(Json(ask): Json<Read>) -> Response {
     in_background(move || read_chat(&ask)).await
+}
+
+pub async fn save(Json(ask): Json<Export>) -> Response {
+    in_background(move || export(&ask)).await
 }
 
 pub async fn open(Json(ask): Json<Read>) -> Response {

@@ -64,7 +64,7 @@ pub fn models(app: &str) -> Vec<String> {
 }
 
 pub fn is_listed(id: &str) -> bool {
-    lists().values().any(|ids| ids.iter().any(|m| m == id))
+    lists().values().any(|ids| ids.iter().any(|m| crate::aggregation::same_model(m, id)))
 }
 
 /// Every app's models, so a saved choice shows up before its provider is scanned.

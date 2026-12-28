@@ -57,6 +57,9 @@ pub fn check(app: &str, id: &str, folder: Option<&str>) -> Result<(Vec<String>, 
 
 #[cfg(windows)]
 pub fn open_terminal(words: &[String], folder: &Path) -> Result<(), String> {
+    if crate::config::sandboxed() {
+        return Err("The demo doesn't open terminals.".to_string());
+    }
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     std::process::Command::new("cmd.exe")

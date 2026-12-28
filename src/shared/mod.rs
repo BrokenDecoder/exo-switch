@@ -2,7 +2,17 @@
 //! any of the apps. The user's own entries in each app stay as they are.
 
 mod api;
+mod archive;
+mod bulk;
+mod finder;
+#[cfg(test)]
+mod finder_tests;
 mod native;
+mod places;
+mod rules;
+mod scan;
+#[cfg(test)]
+mod scan_tests;
 mod servers;
 mod skills;
 mod spec;
@@ -10,7 +20,8 @@ mod spec;
 mod tests;
 mod texts;
 
-pub use api::{change, list, list_skills};
+pub(crate) use skills::text_of as skill_text;
+pub use api::{change, change_finder, list, list_finder, list_rules, list_skills, scan_computer};
 
 use crate::app_settings::merge::Format;
 use crate::app_settings::{problem, Draft};
@@ -41,7 +52,7 @@ fn app_name(app: &str) -> Result<&'static str, String> {
 }
 
 /// The folder an app keeps its own files in.
-fn app_dir(app: &str) -> PathBuf {
+pub fn app_dir(app: &str) -> PathBuf {
     let parent = |file: PathBuf| file.parent().map_or_else(PathBuf::new, Path::to_path_buf);
     match app {
         "codex" => parent(codex_config_path()),

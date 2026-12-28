@@ -1,6 +1,6 @@
 # Third-party notices
 
-Parts of the dashboard (`ui/fx.js`, `ui/fx.css`, `ui/dubias.js`, `ui/dubias.css`) are adapted from React Bits, https://github.com/DavidHDev/react-bits, and are included here as part of this application.
+Parts of the dashboard (`ui/fx.js`, `ui/fx.css`, `ui/wire-map.js`, `ui/edge-light.js`, `ui/dubias.js`, `ui/dubias.css`) are adapted from React Bits, https://github.com/DavidHDev/react-bits, and are included here as part of this application.
 
 ```text
 MIT + Commons Clause License Condition v1.0
@@ -34,6 +34,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+App icons (`ui/apps.svg`) come from CC Switch, https://github.com/farion1231/cc-switch, MIT License, Copyright (c) 2025 Jason Young, and partly from Lobe Icons, below. The names and logos are trademarks of their owners and are used only to identify each app.
+
 Model maker icons (`ui/brands.svg`) come from Lobe Icons, https://github.com/lobehub/lobe-icons, MIT License, Copyright (c) LobeHub. The names and logos are trademarks of their owners and are used only to identify each model's maker.
 
 ## Dubias
@@ -66,7 +68,7 @@ SOFTWARE.
 
 ## CC Switch
 
-The vendor list in `ui/presets.json`, the model prices in `src/usage_sync/prices.json` the log formats in `src/usage_sync/apps.rs`, the chat formats and commands in `src/chats` and the MCP server formats in `src/shared/native.rs` are adapted from CC Switch, https://github.com/farion1231/cc-switch.
+The vendor list in `ui/presets.json`, the model prices in `src/usage_sync/prices.json`, the log formats in `src/usage_sync/apps.rs`, the chat formats and commands in `src/chats`, the MCP server formats in `src/shared/native.rs`, the first skill repositories in `src/shared/finder.rs`, and the plugin commands, formats and samples in `src/app_plugins` are adapted from CC Switch, https://github.com/farion1231/cc-switch.
 
 ```text
 MIT License

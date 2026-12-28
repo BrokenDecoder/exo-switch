@@ -4,6 +4,7 @@
 mod agents_md;
 mod aggregation;
 mod anti_luna;
+mod app_plugins;
 mod app_settings;
 mod auth_import;
 mod cc_compat;
@@ -31,6 +32,7 @@ mod proxy;
 mod routing_fixture;
 mod session_filter;
 mod shared;
+mod thinking;
 mod threadripper;
 mod tray;
 mod upgrader;
@@ -93,6 +95,18 @@ const EXA_CSS: &str = include_str!("../ui/exa.css");
 const EXA_JS: &str = include_str!("../ui/exa.js");
 const CHATS_JS: &str = include_str!("../ui/chats.js");
 const TOOLS_JS: &str = include_str!("../ui/tools.js");
+const WIRE_MAP_JS: &str = include_str!("../ui/wire-map.js");
+const WIRE_BOARD_JS: &str = include_str!("../ui/wire-board.js");
+const DUBIAS_ASK_JS: &str = include_str!("../ui/dubias-ask.js");
+const EDGE_LIGHT_JS: &str = include_str!("../ui/edge-light.js");
+const TOOL_SCAN_JS: &str = include_str!("../ui/tool-scan.js");
+const SKILL_USE_JS: &str = include_str!("../ui/skill-use.js");
+const WIRE_RULES_JS: &str = include_str!("../ui/wire-rules.js");
+const APP_RAIL_JS: &str = include_str!("../ui/app-rail.js");
+const APP_ICONS: &str = include_str!("../ui/apps.svg");
+const THINKING_JS: &str = include_str!("../ui/thinking.js");
+const FINDER_JS: &str = include_str!("../ui/skill-finder.js");
+const APP_PLUGINS_JS: &str = include_str!("../ui/app-plugins.js");
 const PAGES_CSS: &str = include_str!("../ui/pages.css");
 const USAGE_JS: &str = include_str!("../ui/usage.js");
 const SETTINGS_JS: &str = include_str!("../ui/settings.js");
@@ -154,6 +168,13 @@ async fn serve_brand_icons() -> impl IntoResponse {
     )
 }
 
+async fn serve_app_icons() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "image/svg+xml")],
+        APP_ICONS,
+    )
+}
+
 async fn serve_fx_js() -> impl IntoResponse {
     (
         [(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
@@ -199,6 +220,50 @@ async fn serve_chats_js() -> impl IntoResponse {
 
 async fn serve_tools_js() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], TOOLS_JS)
+}
+
+async fn serve_finder_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FINDER_JS)
+}
+
+async fn serve_thinking_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], THINKING_JS)
+}
+
+async fn serve_app_rail_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_RAIL_JS)
+}
+
+async fn serve_wire_rules_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], WIRE_RULES_JS)
+}
+
+async fn serve_skill_use_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SKILL_USE_JS)
+}
+
+async fn serve_tool_scan_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], TOOL_SCAN_JS)
+}
+
+async fn serve_edge_light_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], EDGE_LIGHT_JS)
+}
+
+async fn serve_dubias_ask_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], DUBIAS_ASK_JS)
+}
+
+async fn serve_wire_board_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], WIRE_BOARD_JS)
+}
+
+async fn serve_wire_map_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], WIRE_MAP_JS)
+}
+
+async fn serve_app_plugins_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_PLUGINS_JS)
 }
 
 async fn serve_pages_css() -> impl IntoResponse {
@@ -339,6 +404,9 @@ async fn api_update_apply(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ApplyUpdateReq>,
 ) -> Json<Value> {
+    if config::sandboxed() {
+        return Json(json!({ "ok": false, "message": "The demo can't update itself." }));
+    }
     let repo = resolved_update_repo(&state.config_snapshot().update_repo);
     match download_and_stage_update(&state, &repo, &req).await {
         Ok(res) => {
@@ -2276,6 +2344,9 @@ mod port_tests {
 }
 
 pub(crate) fn launch_app_window() {
+    if crate::config::sandboxed() {
+        return;
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
@@ -2441,79 +2512,9 @@ async fn shutdown_signal(notify: Arc<tokio::sync::Notify>) {
     }
 }
 
-/// 2 worker threads keep idle stack RAM minimal (~5-8 MB) while handling full localhost concurrency.
-#[tokio::main(worker_threads = 2)]
-async fn main() {
-    std::panic::set_hook(Box::new(|info| {
-        crate::config::trace_line(&format!("PANIC           | {}", info));
-    }));
-    let headless = std::env::args().any(|a| a == "--headless" || a == "--background");
-
-    let preferred = endpoint::preferred();
-    let record = endpoint::record_path(preferred);
-    std::fs::create_dir_all(record.parent().unwrap()).expect("create proxy discovery directory");
-    let instance = std::fs::OpenOptions::new().create(true).truncate(false).write(true)
-        .open(record.with_extension("lock")).expect("open proxy instance lock");
-    match instance.try_lock() {
-        Ok(()) => (),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            if !headless {
-                for _ in 0..30 {
-                    let addr = endpoint::remembered(preferred).unwrap_or(preferred);
-                    if endpoint::healthy(addr) { config::set_active_addr(addr); launch_app_window(); break; }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-            return;
-        }
-        Err(e) => panic!("proxy instance lock: {e}"),
-    }
-    let previous = endpoint::remembered(preferred);
-    let reserved = allocate_listener(preferred, previous).expect("allocate proxy listener");
-    let active = reserved.local_addr().expect("bound proxy address");
-    config::set_active_addr(active);
-    config::atomic_write_file(&record, active.port().to_string().as_bytes()).expect("publish proxy port");
-    updater::clear_updating_marker();
-    if active != preferred { config::trace_line(&format!("LISTEN          | preferred={preferred} | active={active}")); }
-    reserved.set_nonblocking(true).expect("configure proxy listener");
-    let listener = tokio::net::TcpListener::from_std(reserved).expect("use reserved proxy listener");
-    let cfg = load_config();
-    let state = AppState::new(cfg);
-    notices::start(state.clone());
-    dubias::start(state.clone());
-
-    // Debounced background usage stats persistence (zero disk I/O on the proxy hot path)
-    {
-        let st_flush = state.clone();
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(12));
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                st_flush.flush_usage_stats();
-            }
-        });
-    }
-
-    // Light startup: scan only the currently active Codex provider (keeps launch fast & quiet)
-    {
-        let st_boot = state.clone();
-        tokio::spawn(async move {
-            let active_pid = {
-                let cfg_snap = st_boot.config_snapshot();
-                let mut w = st_boot.codex_watcher.lock().unwrap();
-                w.read_codex_provider(&cfg_snap)
-                    .0
-                    .unwrap_or_else(|| cfg_snap.default_provider.clone())
-            };
-            if !active_pid.is_empty() {
-                scan_provider_catalog(st_boot, active_pid).await;
-            }
-        });
-    }
-
-    let app = Router::new()
+/// Everything Exo answers: its own page, its settings and the proxy.
+fn app_router(state: Arc<AppState>) -> Router {
+    Router::new()
         .route("/", get(serve_dashboard))
         .route("/_ui", get(serve_dashboard))
         .route("/_ui/fx.css", get(serve_fx_css))
@@ -2534,6 +2535,18 @@ async fn main() {
         .merge(dubias::routes())
         .route("/_ui/chats.js", get(serve_chats_js))
         .route("/_ui/tools.js", get(serve_tools_js))
+        .route("/_ui/skill-finder.js", get(serve_finder_js))
+        .route("/_ui/wire-map.js", get(serve_wire_map_js))
+        .route("/_ui/wire-board.js", get(serve_wire_board_js))
+        .route("/_ui/dubias-ask.js", get(serve_dubias_ask_js))
+        .route("/_ui/edge-light.js", get(serve_edge_light_js))
+        .route("/_ui/tool-scan.js", get(serve_tool_scan_js))
+        .route("/_ui/skill-use.js", get(serve_skill_use_js))
+        .route("/_ui/wire-rules.js", get(serve_wire_rules_js))
+        .route("/_ui/app-rail.js", get(serve_app_rail_js))
+        .route("/_ui/apps.svg", get(serve_app_icons))
+        .route("/_ui/thinking.js", get(serve_thinking_js))
+        .route("/_ui/app-plugins.js", get(serve_app_plugins_js))
         .route("/_ui/pages.css", get(serve_pages_css))
         .route("/_ui/usage.js", get(serve_usage_js))
         .route("/_ui/settings.js", get(serve_settings_js))
@@ -2615,10 +2628,18 @@ async fn main() {
                 .route("/_api/aggregation/catalog", post(aggregation::save))
                 .route("/_api/chats/list", post(chats::list))
                 .route("/_api/chats/read", post(chats::read))
+                .route("/_api/chats/skills", post(chats::skills))
+                .route("/_api/chats/save", post(chats::save))
                 .route("/_api/chats/open", post(chats::open))
                 .route("/_api/shared/list", post(shared::list))
+                .route("/_api/shared/rules", post(shared::list_rules))
                 .route("/_api/shared/skills", post(shared::list_skills))
+                .route("/_api/shared/scan", post(shared::scan_computer))
                 .route("/_api/shared/change", post(shared::change))
+                .route("/_api/skill-finder/list", post(shared::list_finder))
+                .route("/_api/skill-finder/change", post(shared::change_finder))
+                .route("/_api/app-plugins/list", post(app_plugins::list))
+                .route("/_api/app-plugins/change", post(app_plugins::change))
                 .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
                 .layer(axum::middleware::from_fn(guard::local_editor)),
         )
@@ -2628,7 +2649,82 @@ async fn main() {
         .route("/v1/*subpath", any(route_default_provider))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(axum::middleware::from_fn(guard::only_local))
-        .with_state(state.clone());
+        .with_state(state)
+}
+
+/// 2 worker threads keep idle stack RAM minimal (~5-8 MB) while handling full localhost concurrency.
+#[tokio::main(worker_threads = 2)]
+async fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        crate::config::trace_line(&format!("PANIC           | {}", info));
+    }));
+    let headless = std::env::args().any(|a| a == "--headless" || a == "--background");
+
+    let preferred = endpoint::preferred();
+    let record = endpoint::record_path(preferred);
+    std::fs::create_dir_all(record.parent().unwrap()).expect("create proxy discovery directory");
+    let instance = std::fs::OpenOptions::new().create(true).truncate(false).write(true)
+        .open(record.with_extension("lock")).expect("open proxy instance lock");
+    match instance.try_lock() {
+        Ok(()) => (),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            if !headless {
+                for _ in 0..30 {
+                    let addr = endpoint::remembered(preferred).unwrap_or(preferred);
+                    if endpoint::healthy(addr) { config::set_active_addr(addr); launch_app_window(); break; }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            return;
+        }
+        Err(e) => panic!("proxy instance lock: {e}"),
+    }
+    let previous = endpoint::remembered(preferred);
+    let reserved = allocate_listener(preferred, previous).expect("allocate proxy listener");
+    let active = reserved.local_addr().expect("bound proxy address");
+    config::set_active_addr(active);
+    config::atomic_write_file(&record, active.port().to_string().as_bytes()).expect("publish proxy port");
+    updater::clear_updating_marker();
+    if active != preferred { config::trace_line(&format!("LISTEN          | preferred={preferred} | active={active}")); }
+    reserved.set_nonblocking(true).expect("configure proxy listener");
+    let listener = tokio::net::TcpListener::from_std(reserved).expect("use reserved proxy listener");
+    let cfg = load_config();
+    let state = AppState::new(cfg);
+    notices::start(state.clone());
+    dubias::start(state.clone());
+
+    // Debounced background usage stats persistence (zero disk I/O on the proxy hot path)
+    {
+        let st_flush = state.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(12));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                st_flush.flush_usage_stats();
+            }
+        });
+    }
+
+    // Light startup: scan only the currently active Codex provider (keeps launch fast & quiet)
+    {
+        let st_boot = state.clone();
+        tokio::spawn(async move {
+            let active_pid = {
+                let cfg_snap = st_boot.config_snapshot();
+                let mut w = st_boot.codex_watcher.lock().unwrap();
+                w.read_codex_provider(&cfg_snap)
+                    .0
+                    .unwrap_or_else(|| cfg_snap.default_provider.clone())
+            };
+            if !active_pid.is_empty() {
+                scan_provider_catalog(st_boot, active_pid).await;
+            }
+        });
+    }
+
+    let app = app_router(state.clone());
 
     let shutdown_notify = state.shutdown.clone();
     tray::spawn_tray(state.clone(), shutdown_notify.clone());
@@ -2650,3 +2746,5 @@ async fn main() {
 
 #[cfg(test)]
 mod settings_api_tests;
+#[cfg(test)]
+mod demo;

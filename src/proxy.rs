@@ -2497,11 +2497,16 @@ async fn forward_routed(
         .trim_end_matches('/')
         .eq_ignore_ascii_case("responses/compact");
     let mut qualified = is_post && req_model_any.starts_with("exo/");
+    // Picked in Exo with the model, so it counts more than what the app asks for.
+    let thinking = crate::aggregation::thinking(&req_model_any).filter(|_| qualified && track_inference);
     let (synced_pid, sync_target) = if qualified {
         if let Some((pid, model)) = crate::aggregation::resolve(&cfg_snap, &req_model_any) {
             let pid = pid.to_owned();
             if !is_gemini_path(clean_sub) {
                 body_bytes = rewrite_request_model(&body_bytes, model);
+            }
+            if let Some(level) = thinking {
+                body_bytes = crate::thinking::set(&body_bytes, clean_sub, model, level);
             }
             req_model_any = model.to_owned();
             (Some(pid), None)
@@ -2985,6 +2990,10 @@ async fn forward_routed(
             }
             BridgeMode::None => {}
         }
+        if thinking.is_some() || bridge_mode == BridgeMode::Chat {
+            req_body = crate::thinking::fit(cand_pid, &sent_model, req_body);
+            base_body = crate::thinking::fit(cand_pid, &sent_model, base_body);
+        }
 
         // Session consent changes credential selection, not protocol negotiation,
         // probes, request shaping or any other strict-mode behavior.
@@ -3204,6 +3213,15 @@ async fn forward_routed(
                             state.total_errors.fetch_add(1, Ordering::Relaxed);
 
                             let err_lower = String::from_utf8_lossy(&err_bytes).to_lowercase();
+
+                            // Not every provider takes every thinking level.
+                            if thinking.is_some() || bridge_mode == BridgeMode::Chat {
+                                if let Some(less) = crate::thinking::retry(cand_pid, &sent_model, status_u16, &err_lower, &req_body) {
+                                    req_body = less;
+                                    base_body = crate::thinking::fit(cand_pid, &sent_model, base_body);
+                                    continue;
+                                }
+                            }
 
                             // Auto-bridge /responses -> /chat/completions or /messages (Claude/DeepSeek)
                             if !entry.stealth_mode
@@ -4582,6 +4600,15 @@ async fn forward_routed(
                     state.total_errors.fetch_add(1, Ordering::Relaxed);
 
                     let err_lower = String::from_utf8_lossy(&resp_bytes).to_lowercase();
+
+                    // Not every provider takes every thinking level.
+                    if thinking.is_some() || bridge_mode == BridgeMode::Chat {
+                        if let Some(less) = crate::thinking::retry(cand_pid, &sent_model, status_u16, &err_lower, &req_body) {
+                            req_body = less;
+                            base_body = crate::thinking::fit(cand_pid, &sent_model, base_body);
+                            continue;
+                        }
+                    }
 
                     if !entry.stealth_mode
                         && track_inference

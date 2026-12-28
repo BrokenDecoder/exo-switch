@@ -18,6 +18,8 @@ struct Call {
     path: String,
     key: String,
     model: String,
+    /// The thinking level, however this format writes it.
+    effort: Option<String>,
 }
 
 type Calls = Arc<Mutex<Vec<Call>>>;
@@ -35,7 +37,17 @@ async fn provider(
     let body: Value = serde_json::from_str(&body).unwrap_or_default();
     let model = body["model"].as_str().unwrap_or_default().to_string();
     let path = uri.path().to_string();
-    calls.lock().unwrap().push(Call { path: path.clone(), key: key.clone(), model: model.clone() });
+    let effort = body["reasoning_effort"].as_str().or(body["reasoning"]["effort"].as_str()).or(body["output_config"]["effort"].as_str()).map(str::to_string);
+    calls.lock().unwrap().push(Call { path: path.clone(), key: key.clone(), model: model.clone(), effort: effort.clone() });
+    let refused = match (model.as_str(), effort.as_deref()) {
+        ("up-to-high", Some("xhigh" | "max")) => Some("Invalid value 'xhigh' for reasoning_effort. Use low, medium or high."),
+        ("no-thinking", Some(_)) => Some("Unsupported parameter: reasoning_effort"),
+        ("always-fails", _) => Some("The prompt is wrong."),
+        _ => None,
+    };
+    if let Some(why) = refused {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": { "message": why } }))).into_response();
+    }
     if key == "key-down" {
         return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
     }
@@ -141,6 +153,102 @@ fn block_on(work: impl std::future::Future<Output = ()>) {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         tokio::time::timeout(std::time::Duration::from_secs(60), work).await.unwrap();
     });
+}
+
+/// Chat Completions has another name for the thinking level, and not every provider
+/// takes every level.
+#[test]
+fn the_thinking_level_reaches_chat_providers() {
+    run("the_thinking_level_reaches_chat_providers", || block_on(async {
+        let exo = Exo::start().await;
+        let ask = |model: &'static str, effort: Value, stream: bool| {
+            let exo = &exo;
+            async move {
+                exo.calls.lock().unwrap().clear();
+                let body = json!({ "model": model, "input": "hi", "stream": stream, "reasoning": { "effort": effort, "summary": "auto" } });
+                let answer = exo.http.post(format!("{}/p/chat/v1/responses", exo.base)).json(&body).send().await.unwrap();
+                let status = answer.status().as_u16();
+                let levels: Vec<_> = exo.calls.lock().unwrap().iter().map(|c| c.effort.clone().unwrap_or_default()).collect();
+                (status, levels.join(","))
+            }
+        };
+        let is = |levels: &str| (200, levels.to_string());
+        for stream in [false, true] {
+            for level in ["low", "high", "xhigh"] {
+                assert_eq!(ask("thinks", json!(level), stream).await, is(level), "{level} {stream}");
+            }
+            assert_eq!(ask("thinks", Value::Null, stream).await, is(""), "nothing is made up");
+            let (status, levels) = ask("always-fails", json!("high"), stream).await;
+            assert_eq!((status, levels.split(',').any(|l| l != "high")), (400, false), "another mistake changes nothing");
+        }
+        // The first time Exo finds out. After that it knows, streaming or not.
+        assert_eq!(ask("up-to-high", json!("xhigh"), true).await, is("xhigh,high"));
+        assert_eq!(ask("up-to-high", json!("xhigh"), false).await, is("high"));
+        assert_eq!(ask("up-to-high", json!("low"), true).await, is("low"));
+        assert_eq!(ask("no-thinking", json!("max"), false).await, is("max,xhigh,high,"));
+        assert_eq!(ask("no-thinking", json!("max"), true).await, is(""));
+        assert_eq!(ask("no-thinking", json!("low"), true).await, is("low,"));
+    }));
+}
+
+#[test]
+fn a_level_picked_in_exo_is_used_in_every_format() {
+    run("a_level_picked_in_exo_is_used_in_every_format", || block_on(async {
+        let exo = Exo::start().await;
+        let ids = ["exo/main@high/m", "exo/chat@high/m", "exo/claude@high/claude-opus-5-6", "exo/chat@max/up-to-high", "exo/chat/free"];
+        exo.set("opencode", &ids);
+        for format in FORMATS {
+            for id in &ids[..3] {
+                let (status, text, calls) = exo.ask(format, id).await;
+                assert_eq!(status, 200, "{format} {id}: {text}");
+                assert_eq!(calls.last().unwrap().effort.as_deref(), Some("high"), "{format} {id}: {calls:?}");
+                assert!(!calls[0].model.contains('@'), "{calls:?}");
+            }
+            assert_eq!(exo.ask(format, "exo-claude/main@high/m[1m]").await.2[0].effort.as_deref(), Some("high"));
+            let (status, _, calls) = exo.ask(format, "exo/chat@max/up-to-high").await;
+            assert_eq!((status, calls.last().unwrap().effort.as_deref()), (200, Some("high")), "{format}: {calls:?}");
+            assert_eq!(exo.ask(format, "exo/chat/free").await.2[0].effort, None, "the app decides");
+            // An open chat still has the old level, or none.
+            assert_eq!(exo.ask(format, "exo/main/m").await.0, 200);
+            assert_eq!(exo.ask(format, "exo/main@low/other").await.0, 400);
+        }
+    }));
+}
+
+#[test]
+fn the_page_gives_an_app_models_with_levels() {
+    run("the_page_gives_an_app_models_with_levels", || block_on(async {
+        let exo = Exo::start().await;
+        // Off, so that saving never touches a program on this PC.
+        exo.state.update_config(|cfg| cfg.restart_codex_on_switch = false);
+        let router = Router::new()
+            .route("/:app/models", axum::routing::post(super::set_models))
+            .with_state(exo.state.clone());
+        let page = serve(router).await;
+        let save = |app: &'static str, ids: &'static [&'static str]| {
+            let ask = exo.http.post(format!("{page}/{app}/models")).json(&json!(ids));
+            async move {
+                let answer = ask.send().await.unwrap();
+                (answer.status().as_u16(), answer.json::<serde_json::Value>().await.unwrap())
+            }
+        };
+        let good: &[&str] = &["exo/chat@high/m", "exo/main/m"];
+        for app in ["opencode", "pi", "codex", "claude"] {
+            let (status, said) = save(app, good).await;
+            assert_eq!(status, 200, "{app}: {said}");
+            assert_eq!(super::models::models(app), good, "{app}");
+        }
+        let (_, _, calls) = exo.ask("chat/completions", "exo/chat@high/m").await;
+        assert_eq!(calls[0].effort.as_deref(), Some("high"));
+        for (app, ids) in [("opencode", &["exo/chat@huge/m"][..]), ("opencode", &["exo/gone/m"]), ("opencode", &[]), ("nothing", good)] {
+            let (status, said) = save(app, ids).await;
+            assert_eq!((status, &said["ok"]), (400, &json!(false)), "{app} {ids:?}");
+            assert!(said["message"].as_str().is_some_and(|m| m.len() > 10), "the page shows a reason: {said}");
+        }
+        assert_eq!(super::models::models("opencode"), good, "a mistake changes nothing");
+        super::undo_last("opencode").unwrap();
+        assert!(super::models::models("opencode").is_empty());
+    }));
 }
 
 const FORMATS: [&str; 3] = ["responses", "chat/completions", "messages"];

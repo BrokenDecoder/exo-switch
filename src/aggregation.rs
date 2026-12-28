@@ -29,10 +29,32 @@ pub fn usable(cfg: &ProxyConfig, pid: &str, model: &str) -> bool {
 /// Claude Code only lists models with "claude" in their ID, so it gets this form.
 const CLAUDE_PREFIX: &str = "exo-claude/";
 
+/// The provider and model of an ID. The provider may carry a thinking level, as in
+/// `exo/provider@high/model`; `thinking` gives that one.
 pub fn parse(id: &str) -> Option<(&str, &str)> {
+    let (provider, model) = split(id)?;
+    Some((without_level(provider).0, model))
+}
+
+pub fn thinking(id: &str) -> Option<&'static str> {
+    without_level(split(id)?.0).1
+}
+
+fn split(id: &str) -> Option<(&str, &str)> {
     id.strip_prefix("exo/")
         .or_else(|| id.strip_prefix(CLAUDE_PREFIX))?
         .split_once('/')
+}
+
+fn without_level(provider: &str) -> (&str, Option<&'static str>) {
+    let level = provider.rsplit_once('@').and_then(|(pid, name)| Some((pid, crate::thinking::level(name)?)));
+    level.map_or((provider, None), |(pid, level)| (pid, Some(level)))
+}
+
+/// Whether two IDs mean the same model of the same provider, at any thinking level.
+/// A chat that is still open keeps working after the level was changed.
+pub fn same_model(a: &str, b: &str) -> bool {
+    a == b || parse(a).is_some_and(|model| parse(b) == Some(model))
 }
 
 pub fn unavailable(id: &str) -> String {
@@ -44,22 +66,23 @@ pub fn is_qualified(id: &str) -> bool {
 }
 
 pub fn for_claude_code(id: &str) -> String {
-    match parse(id) {
-        Some((pid, model)) => format!("{CLAUDE_PREFIX}{pid}/{model}"),
+    match split(id) {
+        Some((provider, model)) => format!("{CLAUDE_PREFIX}{provider}/{model}"),
         None => id.to_string(),
     }
 }
 
 /// The ID as it is saved, whichever form the app used.
 pub fn canonical(id: &str) -> Option<String> {
-    parse(id).map(|(pid, model)| format!("exo/{pid}/{model}"))
+    split(id).map(|(provider, model)| format!("exo/{provider}/{model}"))
 }
 
 /// What a person sees in an app's model menu.
 pub fn label(id: &str) -> String {
-    match parse(id) {
-        Some((pid, model)) => format!("{model} ({pid})"),
-        None => id.to_string(),
+    match (parse(id), thinking(id)) {
+        (Some((pid, model)), Some(level)) => format!("{model} ({pid}, {level})"),
+        (Some((pid, model)), None) => format!("{model} ({pid})"),
+        (None, _) => id.to_string(),
     }
 }
 
@@ -88,8 +111,9 @@ pub fn claude_model_list(cfg: &ProxyConfig, ids: &[String]) -> Value {
         .filter_map(|id| {
             let (pid, model) = parse(id).filter(|(pid, model)| usable(cfg, pid, model))?;
             let name = &cfg.providers[pid].name;
+            let level = thinking(id).map(|level| format!(", {level}")).unwrap_or_default();
             Some(json!({"type":"model","id":for_claude_code(id),
-                "display_name":format!("{model} ({name})"),"description":format!("Exo Switch: {name}")}))
+                "display_name":format!("{model} ({name}{level})"),"description":format!("Exo Switch: {name}")}))
         })
         .collect();
     json!({"data":data,"has_more":false})
@@ -97,7 +121,7 @@ pub fn claude_model_list(cfg: &ProxyConfig, ids: &[String]) -> Value {
 
 pub fn resolve<'a>(cfg: &ProxyConfig, id: &'a str) -> Option<(&'a str, &'a str)> {
     let (pid, model) = parse(id)?;
-    let listed = cfg.aggregated_models.iter().any(|s| s == id) || crate::app_settings::is_listed(id);
+    let listed = cfg.aggregated_models.iter().any(|s| same_model(s, id)) || crate::app_settings::is_listed(id);
     (listed && usable(cfg, pid, model))
         .then_some((pid, model))
 }
@@ -135,8 +159,10 @@ pub async fn catalog(State(state): State<Arc<AppState>>, Query(q): Query<Filters
     let mut ids: BTreeSet<_> = selected(&cfg).cloned().collect();
     ids.extend(
         crate::app_settings::all_listed()
-            .into_iter()
-            .filter(|id| parse(id).is_some_and(|(pid, model)| usable(&cfg, pid, model))),
+            .iter()
+            .filter_map(|id| parse(id))
+            .filter(|(pid, model)| usable(&cfg, pid, model))
+            .map(|(pid, model)| format!("exo/{pid}/{model}")),
     );
     if let Ok(probes) = state.probe_states.lock() {
         for (pid, e) in &cfg.providers {
@@ -206,5 +232,14 @@ mod tests {
         cfg.providers.remove("b");
         assert!(resolve(&cfg, "exo/b/org/model").is_none());
         assert!(parse("org/model").is_none());
+        // A level is part of the ID, and never of the provider or model.
+        let id = "exo/a@xhigh/org/model@v2";
+        assert_eq!((parse(id), thinking(id)), (Some(("a", "org/model@v2")), Some("xhigh")));
+        assert_eq!(for_claude_code(id), "exo-claude/a@xhigh/org/model@v2");
+        assert_eq!(canonical(&for_claude_code(id)).as_deref(), Some(id));
+        assert_eq!(label(id), "org/model@v2 (a, xhigh)");
+        assert_eq!((parse("exo/a@home/m"), thinking("exo/a@home/m")), (Some(("a@home", "m")), None));
+        assert_eq!(resolve(&cfg, "exo/a@low/org/model"), Some(("a", "org/model")));
+        assert!(resolve(&cfg, "exo/a@low/other").is_none());
     }
 }

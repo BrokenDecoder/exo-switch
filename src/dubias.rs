@@ -25,6 +25,10 @@ use crate::config::{data_dir, normalize_base_url, resolve_active_provider, resol
 use crate::proxy::AppState;
 
 const KEEP: usize = 200;
+/// The method needs this many answers for a percentage.
+const PROMPTS: usize = 3;
+/// How many models one prompt test can compare the first one with.
+const MAX_RIVALS: usize = 5;
 /// Dubias's own limit for a confident answer.
 const SURE: f64 = 0.75;
 const FIRST_BYTE: Duration = Duration::from_secs(150);
@@ -34,6 +38,26 @@ const QUIET: Duration = Duration::from_secs(120);
 pub struct Target {
     pub pid: String,
     pub model: String,
+}
+
+/// Some providers allow only a few requests, or one at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    prompts: usize,
+    one_by_one: bool,
+}
+
+impl Pace {
+    /// Checks in the background need all the answers, but not in a hurry.
+    fn unhurried() -> Self {
+        Self { prompts: PROMPTS, one_by_one: true }
+    }
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self { prompts: PROMPTS, one_by_one: false }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,7 +140,10 @@ struct Record {
     usage: Usage,
     /// This provider is the model maker's own address.
     official: bool,
-    /// The same prompt, answered by the model it is compared with.
+    /// The same prompt, answered by the models it is compared with.
+    rivals: Vec<Record>,
+    /// Where an older Exo kept the only one.
+    #[serde(skip_serializing)]
     rival: Option<Box<Record>>,
     /// The user's own verdict on an answer.
     good: Option<bool>,
@@ -133,7 +160,7 @@ struct Engine {
 
 struct Hub {
     engine: Engine,
-    queue: VecDeque<(Target, bool)>,
+    queue: VecDeque<(Target, bool, Pace)>,
     run: Option<Record>,
     ask: Option<Record>,
     history: Vec<Record>,
@@ -162,7 +189,13 @@ impl Hub {
     fn read(&mut self) {
         if !self.loaded {
             self.loaded = true;
-            self.history = std::fs::read(history_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            self.take_in(&std::fs::read(history_path()).unwrap_or_default());
+        }
+    }
+    fn take_in(&mut self, saved: &[u8]) {
+        self.history = serde_json::from_slice(saved).unwrap_or_default();
+        for r in &mut self.history {
+            r.rivals.extend(r.rival.take().map(|old| *old));
         }
     }
     fn new_id(&mut self) -> i64 {
@@ -728,7 +761,7 @@ struct Judged {
     note: String,
 }
 
-fn judge(model: &str, decision: Decision, all: &[Candidate], used: usize) -> Judged {
+fn judge(model: &str, decision: Decision, all: &[Candidate], used: usize, asked: usize) -> Judged {
     let say = |verdict, percent, note: String| Judged { verdict, percent, note };
     let Some(top) = all.first() else {
         return say("unsure", None, match decision {
@@ -737,7 +770,16 @@ fn judge(model: &str, decision: Decision, all: &[Candidate], used: usize) -> Jud
         });
     };
     let Some(sure) = top.p else {
-        return say("unsure", None, format!("Only {used} of 3 answers could be used. The closest match is {}, but that is not enough to be sure.", top.name));
+        if used == asked && asked < PROMPTS {
+            let named = find_id(all.iter().map(|c| c.id.as_str()), model);
+            let fits = match named {
+                Some(id) if id == top.id => format!("{}, as it should be", top.name),
+                Some(_) => format!("{}, not {model}", top.name),
+                None => format!("{}. Dubias has no fingerprint for {model}", top.name),
+            };
+            return say("unsure", None, format!("The closest match is {fits}. Send {PROMPTS} prompts to get a percentage and be sure."));
+        }
+        return say("unsure", None, format!("Only {used} of {asked} answers could be used. The closest match is {}, but that is not enough to be sure.", top.name));
     };
     let Some(id) = find_id(all.iter().map(|c| c.id.as_str()), model) else {
         return say("unlisted", Some(sure), format!("Dubias has no fingerprint for {model} yet. The closest one it knows is {}.", top.name));
@@ -760,7 +802,7 @@ fn fill(r: &mut Record, a: &Analysis) {
         .iter()
         .map(|c| Candidate { id: c.model.clone(), name: c.display_name.clone(), family: c.family_name.clone(), p: c.probability })
         .collect();
-    let j = judge(&r.model, a.decision, &all, a.used_outputs);
+    let j = judge(&r.model, a.decision, &all, a.used_outputs, r.samples.len());
     r.verdict = j.verdict.into();
     r.percent = j.percent;
     r.note = j.note;
@@ -785,7 +827,7 @@ async fn score(d: Arc<Detector>, outputs: Vec<Output>) -> Result<Analysis, Strin
 // Running checks
 // ---------------------------------------------------------------------------
 
-pub fn enqueue(state: &Arc<AppState>, targets: Vec<Target>, auto: bool) {
+pub fn enqueue(state: &Arc<AppState>, targets: Vec<Target>, auto: bool, pace: Pace) {
     let start = {
         let mut h = hub();
         let idle = h.queue.is_empty() && h.run.is_none();
@@ -794,7 +836,7 @@ pub fn enqueue(state: &Arc<AppState>, targets: Vec<Target>, auto: bool) {
             if h.queue.iter().any(|q| q.0 == t) || h.run.as_ref().is_some_and(same) || h.queue.len() >= 60 {
                 continue;
             }
-            h.queue.push_back((t, auto));
+            h.queue.push_back((t, auto, pace));
         }
         // Claim the slot now, so two quick clicks cannot start two loops.
         let start = idle && !h.queue.is_empty();
@@ -813,7 +855,7 @@ pub fn enqueue(state: &Arc<AppState>, targets: Vec<Target>, auto: bool) {
 async fn work(state: Arc<AppState>) {
     let mut detector: Option<Arc<Detector>> = None;
     loop {
-        let Some((t, auto)) = ({
+        let Some((t, auto, pace)) = ({
             let mut h = hub();
             let next = h.queue.pop_front();
             if next.is_none() {
@@ -858,7 +900,7 @@ async fn work(state: Arc<AppState>) {
             continue;
         }
         let (Some(d), Some(entry)) = (detector.clone(), entry) else { continue };
-        if verify(&state, d, &entry, &mut r, stop).await {
+        if verify(&state, d, &entry, &mut r, pace, stop).await {
             hub().keep(r.clone());
             done(&state, &r);
         }
@@ -867,10 +909,33 @@ async fn work(state: Arc<AppState>) {
 }
 
 /// False when the user stopped it.
-async fn verify(state: &Arc<AppState>, d: Arc<Detector>, entry: &ProviderEntry, r: &mut Record, stop: watch::Receiver<u64>) -> bool {
-    let began = Instant::now();
+async fn verify(state: &Arc<AppState>, d: Arc<Detector>, entry: &ProviderEntry, r: &mut Record, pace: Pace, stop: watch::Receiver<u64>) -> bool {
     r.data = d.built_at().to_string();
-    let asks: Vec<Challenge> = match lmfpd::generate_challenges(3) {
+    if !gather(state, entry, r, pace, &stop).await {
+        return false;
+    }
+    if r.verdict == "failed" {
+        return true;
+    }
+    let outputs = r
+        .samples
+        .iter()
+        .map(|s| Output { text: s.numbers.iter().map(u32::to_string).collect::<Vec<_>>().join(", "), expected_count: s.expected })
+        .collect();
+    match score(d, outputs).await {
+        Ok(a) => fill(r, &a),
+        Err(e) => {
+            r.verdict = "failed".into();
+            r.note = e;
+        }
+    }
+    true
+}
+
+/// Sends the prompts and collects the answers. False when the user stopped it.
+async fn gather(state: &Arc<AppState>, entry: &ProviderEntry, r: &mut Record, pace: Pace, stop: &watch::Receiver<u64>) -> bool {
+    let began = Instant::now();
+    let asks: Vec<Challenge> = match lmfpd::generate_challenges(pace.prompts) {
         Ok(c) => c,
         Err(e) => {
             r.verdict = "failed".into();
@@ -919,7 +984,9 @@ async fn verify(state: &Arc<AppState>, d: Arc<Detector>, entry: &ProviderEntry, 
             (s, reported)
         }
     });
-    let got = futures_util::future::join_all(jobs).await;
+    let at_once = if pace.one_by_one { 1 } else { pace.prompts };
+    let jobs: Vec<_> = jobs.collect();
+    let got: Vec<_> = futures_util::stream::iter(jobs).buffered(at_once).collect().await;
     if stop.has_changed().unwrap_or(false) {
         return false;
     }
@@ -930,18 +997,6 @@ async fn verify(state: &Arc<AppState>, d: Arc<Detector>, entry: &ProviderEntry, 
         r.verdict = "failed".into();
         r.note = r.samples[0].error.clone();
         return true;
-    }
-    let outputs = r
-        .samples
-        .iter()
-        .map(|s| Output { text: s.numbers.iter().map(u32::to_string).collect::<Vec<_>>().join(", "), expected_count: s.expected })
-        .collect();
-    match score(d, outputs).await {
-        Ok(a) => fill(r, &a),
-        Err(e) => {
-            r.verdict = "failed".into();
-            r.note = e;
-        }
     }
     true
 }
@@ -1016,7 +1071,7 @@ pub fn start(state: Arc<AppState>) {
                 continue;
             }
             if switched && plan.on_switch {
-                enqueue(&state, now.into_iter().collect(), true);
+                enqueue(&state, now.into_iter().collect(), true, Pace::unhurried());
                 continue;
             }
             let targets = if plan.watch.is_empty() { now.into_iter().collect() } else { plan.watch };
@@ -1030,7 +1085,7 @@ pub fn start(state: Arc<AppState>) {
                     .collect()
             };
             if !old.is_empty() {
-                enqueue(&state, old, true);
+                enqueue(&state, old, true, Pace::unhurried());
             }
         }
     });
@@ -1090,6 +1145,11 @@ async fn api_load(State(state): App) -> Json<Value> {
 #[derive(Deserialize)]
 struct RunReq {
     targets: Vec<Target>,
+    /// 1, 2 or 3.
+    #[serde(default)]
+    prompts: Option<usize>,
+    #[serde(default)]
+    one_by_one: bool,
 }
 
 async fn api_run(State(state): App, Json(req): Json<RunReq>) -> Json<Value> {
@@ -1098,7 +1158,8 @@ async fn api_run(State(state): App, Json(req): Json<RunReq>) -> Json<Value> {
     if targets.is_empty() {
         return Json(json!({ "ok": false, "message": "Pick a provider and a model first." }));
     }
-    enqueue(&state, targets, false);
+    let pace = Pace { prompts: req.prompts.unwrap_or(PROMPTS).clamp(1, PROMPTS), one_by_one: req.one_by_one };
+    enqueue(&state, targets, false, pace);
     Json(json!({ "ok": true }))
 }
 
@@ -1118,7 +1179,7 @@ async fn api_stop(State(state): App, Json(req): Json<StopReq>) -> Json<Value> {
 }
 
 async fn api_prompts() -> Json<Value> {
-    match lmfpd::generate_challenges(3) {
+    match lmfpd::generate_challenges(PROMPTS) {
         Ok(c) => Json(json!({ "ok": true, "prompts": c })),
         Err(e) => Json(json!({ "ok": false, "message": e.to_string() })),
     }
@@ -1172,7 +1233,7 @@ struct AskReq {
     #[serde(default)]
     effort: String,
     #[serde(default)]
-    against: Option<Target>,
+    against: Vec<Target>,
 }
 
 /// The model makers' own API addresses.
@@ -1184,8 +1245,8 @@ fn is_official(base_url: &str) -> bool {
     HOSTS.contains(&crate::config::extract_host(base_url).as_str())
 }
 
-/// Sends the prompt of `r` and fills in the answer. `side` 1 is the model compared with.
-async fn answer(state: Arc<AppState>, entry: ProviderEntry, mut r: Record, side: u8, stop: watch::Receiver<u64>) -> Record {
+/// Sends the prompt of `r` and fills in the answer. `side` 0 is the first model, the others follow.
+async fn answer(state: Arc<AppState>, entry: ProviderEntry, mut r: Record, side: usize, stop: watch::Receiver<u64>) -> Record {
     let t0 = Instant::now();
     let mut last = Instant::now();
     let mut first = 0;
@@ -1201,7 +1262,7 @@ async fn answer(state: Arc<AppState>, entry: ProviderEntry, mut r: Record, side:
             text.clone_from(&reply.text);
             thinking.clone_from(&reply.thinking);
             if let Some(a) = hub().ask.as_mut() {
-                if let Some(a) = if side == 0 { Some(a) } else { a.rival.as_deref_mut() } {
+                if let Some(a) = if side == 0 { Some(a) } else { a.rivals.get_mut(side - 1) } {
                     a.output.clone_from(&reply.text);
                     a.thinking.clone_from(&reply.thinking);
                 }
@@ -1243,13 +1304,16 @@ async fn api_ask(State(state): App, Json(req): Json<AskReq>) -> Json<Value> {
     if req.prompt.trim().is_empty() || req.model.trim().is_empty() {
         return Json(json!({ "ok": false, "message": "Pick a model and write a prompt first." }));
     }
-    let against = match req.against.filter(|t| !t.model.trim().is_empty()) {
-        Some(t) => match cfg.providers.get(&t.pid).cloned() {
-            Some(e) => Some((t, e)),
-            None => return Json(json!({ "ok": false, "message": "The provider to compare with is gone. Pick another one." })),
-        },
-        None => None,
-    };
+    let mut against = Vec::new();
+    for t in req.against {
+        match cfg.providers.get(&t.pid).cloned() {
+            Some(e) if !t.model.trim().is_empty() => against.push((t, e)),
+            _ => return Json(json!({ "ok": false, "message": "A provider to compare with is gone, or has no model. Pick another one." })),
+        }
+    }
+    if against.len() > MAX_RIVALS {
+        return Json(json!({ "ok": false, "message": format!("Compare up to {} models at a time.", MAX_RIVALS + 1) }));
+    }
     let effort = Some(req.effort).filter(|e| matches!(e.as_str(), "low" | "medium" | "high" | "xhigh")).unwrap_or_default();
     let prompt: String = req.prompt.trim().chars().take(8000).collect();
     let r = {
@@ -1270,7 +1334,7 @@ async fn api_ask(State(state): App, Json(req): Json<AskReq>) -> Json<Value> {
             ..Default::default()
         };
         let mut r = blank(&req.pid, &req.model, &entry);
-        r.rival = against.as_ref().map(|(t, e)| Box::new(blank(&t.pid, &t.model, e)));
+        r.rivals = against.iter().map(|(t, e)| blank(&t.pid, &t.model, e)).collect();
         h.ask = Some(r.clone());
         r
     };
@@ -1279,18 +1343,11 @@ async fn api_ask(State(state): App, Json(req): Json<AskReq>) -> Json<Value> {
     let stop = stopper(true).subscribe();
     tokio::spawn(async move {
         let mut mine = r;
-        let rival = mine.rival.take().zip(against);
-        let other = {
-            let (state, stop) = (state.clone(), stop.clone());
-            async move {
-                match rival {
-                    Some((r, (_, e))) => Some(Box::new(answer(state, e, *r, 1, stop).await)),
-                    None => None,
-                }
-            }
-        };
-        let (mut r, rival) = tokio::join!(answer(state.clone(), entry, mine, 0, stop), other);
-        r.rival = rival;
+        let rivals = std::mem::take(&mut mine.rivals).into_iter().zip(against).enumerate();
+        let others: Vec<_> = rivals.map(|(i, (r, (_, e)))| answer(state.clone(), e, r, i + 1, stop.clone())).collect();
+        let first = answer(state.clone(), entry, mine, 0, stop);
+        let (mut r, rivals) = tokio::join!(first, futures_util::future::join_all(others));
+        r.rivals = rivals;
         hub().ask = None;
         hub().keep(r.clone());
         done(&state, &r);
@@ -1347,6 +1404,10 @@ async fn api_image(Query(q): Query<ImageReq>, body: Bytes) -> Json<Value> {
 }
 
 #[cfg(test)]
+#[path = "dubias_run_tests.rs"]
+mod run_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1372,12 +1433,34 @@ mod tests {
     #[test]
     fn verdicts() {
         let s = Decision::Scored;
-        let j = |m, all: &[Candidate]| judge(m, s, all, 3).verdict;
+        let j = |m, all: &[Candidate]| judge(m, s, all, 3, 3).verdict;
         assert_eq!(j("a-1", &[c("a-1", "A", 0.96), c("b-1", "B", 0.02)]), "real");
         assert_eq!(j("a-1", &[c("b-1", "B", 0.96), c("a-1", "A", 0.02)]), "fake");
         assert_eq!(j("a-1", &[c("a-1", "A", 0.5), c("b-1", "B", 0.4)]), "unsure");
         assert_eq!(j("z-9", &[c("b-1", "B", 0.96)]), "unlisted");
-        assert_eq!(judge("a-1", Decision::NotModel, &[], 3).verdict, "unsure");
+        assert_eq!(judge("a-1", Decision::NotModel, &[], 3, 3).verdict, "unsure");
+        // Fewer prompts name the closest model, and never call one real or fake.
+        let near = |m: &str, used, asked| {
+            let j = judge(m, Decision::Partial, &[Candidate { p: None, ..c("a-1", "A", 0.0) }, Candidate { p: None, ..c("b-1", "B", 0.0) }], used, asked);
+            assert_eq!((j.verdict, j.percent), ("unsure", None));
+            j.note
+        };
+        assert!(near("a-1", 1, 1).starts_with("The closest match is a-1, as it should be. Send 3"));
+        assert!(near("b-1", 2, 2).starts_with("The closest match is a-1, not b-1."));
+        assert!(near("z-9", 2, 2).contains("no fingerprint for z-9"));
+        assert!(near("a-1", 1, 3).starts_with("Only 1 of 3 answers"));
+    }
+
+    #[test]
+    fn older_comparisons_are_still_shown() {
+        let old = json!({ "id": 1, "kind": "ask", "provider": "A", "rival": { "provider": "B", "model": "m" } });
+        let mut h = Hub { engine: Engine::default(), queue: VecDeque::new(), run: None, ask: None, history: Vec::new(), loaded: false, last_id: 0 };
+        h.take_in(&serde_json::to_vec(&vec![old]).unwrap());
+        assert_eq!((h.history[0].rivals.len(), h.history[0].rivals[0].provider.as_str()), (1, "B"));
+        // Saved the new way, it is not doubled when read again.
+        let saved = serde_json::to_vec(&h.history).unwrap();
+        h.take_in(&saved);
+        assert_eq!(h.history[0].rivals.len(), 1);
     }
 
     #[test]

@@ -441,6 +441,41 @@ fn text_edited_in_an_app_is_kept() {
 }
 
 #[test]
+fn the_rules_of_each_app_are_counted() {
+    run("the_rules_of_each_app_are_counted", || {
+        all_apps();
+        let all = || {
+            let done = crate::app_settings::look(super::rules::overview);
+            done["apps"].clone()
+        };
+        let nothing = json!({ "ecc": false, "ecc_rules": 0, "instructions": false, "skills": 0, "agents": 0, "servers": 0, "hooks": 0 });
+        for app in all_ids() {
+            assert_eq!(all()[app], nothing, "{app}");
+        }
+        let claude = app_dir("claude");
+        write(&claude.join("rules/ecc/common/testing.md"), "x");
+        write(&claude.join("rules/ecc/rust/style.md"), "x");
+        write(&claude.join("rules/ecc/rust/notes.txt"), "not a rule");
+        write(&claude.join("agents/planner.md"), "x");
+        write(&dir_of("claude").join("one/SKILL.md"), "x");
+        fs::create_dir_all(dir_of("claude").join("not-a-skill")).unwrap();
+        write(&claude.join("settings.json"), r#"{"hooks":{"Stop":[{},{}],"SessionStart":[{}]}}"#);
+        let block = "<!-- BEGIN CC-SWITCH ECC MANAGED -->\n### ECC Context: dev\n### ECC Rule (a.md)\nx\n### ECC Rule (b.md)\n<!-- END CC-SWITCH ECC MANAGED -->";
+        write(&texts::file("codex"), &format!("Mine\n\n{block}\n"));
+        add("docs", http(), &["codex"]).unwrap();
+        let now = all();
+        assert_eq!(now["claude"], json!({ "ecc": true, "ecc_rules": 2, "instructions": false, "skills": 1, "agents": 1, "servers": 0, "hooks": 3 }));
+        assert_eq!(now["codex"], json!({ "ecc": true, "ecc_rules": 2, "instructions": true, "skills": 0, "agents": 0, "servers": 1, "hooks": 0 }));
+        assert_eq!(now["gemini"], nothing);
+
+        // One broken file is explained, and the other apps still show.
+        write(&files("gemini")[0], "{ broken");
+        assert!(all()["gemini"]["problem"].is_string());
+        assert_eq!(all()["codex"], now["codex"]);
+    });
+}
+
+#[test]
 fn rules_that_cc_switch_put_there_stay() {
     run("rules_that_cc_switch_put_there_stay", || {
         all_apps();
@@ -539,6 +574,79 @@ fn skills_are_linked_and_unlinked() {
         assert_eq!(skill_states("review"), json!({ "claude": "own" }));
         let removed: Vec<_> = fs::read_dir(home.join("ExoProxy").join("removed_skills")).unwrap().flatten().collect();
         assert_eq!(read(&removed[0].path().join("SKILL.md")), "v2");
+    });
+}
+
+#[test]
+fn many_things_are_switched_in_many_apps_at_once() {
+    run("many_things_are_switched_in_many_apps_at_once", || {
+        all_apps();
+        let switch = |what: &str, on: bool, pairs: &[(&str, &str)]| go(json!({ "do": "switch", "what": what, "on": on, "pairs": pairs }));
+        let sse = json!({ "type": "sse", "url": "https://example.test/sse" });
+        add("one", http(), &[]).unwrap();
+        add("old", sse, &[]).unwrap();
+        // Codex can't use the older kind. The rest still goes through, as one step.
+        let said = switch("servers", true, &[("one", "codex"), ("one", "claude"), ("old", "codex"), ("old", "claude")]).unwrap();
+        assert!(said.starts_with("Switched 3 on. 1 left alone: Codex doesn't support SSE"), "{said}");
+        assert_eq!((server_states("one")["codex"].as_str(), server_states("one")["claude"].as_str()), ("on", "on"));
+        assert_eq!((server_states("old")["codex"].as_str(), server_states("old")["claude"].as_str()), ("off", "on"));
+        ok(json!({ "do": "undo" }));
+        assert!(server_states("one").values().chain(server_states("old").values()).all(|s| s == "off"));
+        assert!(switch("servers", true, &[("old", "codex")]).unwrap_err().contains("SSE"));
+
+        let id = add_text("Style", "Be brief.");
+        switch("texts", true, &[(id.as_str(), "codex"), (id.as_str(), "gemini")]).unwrap();
+        assert_eq!((text_state("codex").as_str(), text_state("gemini").as_str()), ("on", "on"));
+        switch("texts", false, &[(id.as_str(), "codex")]).unwrap();
+        assert_eq!((text_state("codex").as_str(), text_state("gemini").as_str()), ("off", "on"));
+
+        skill("claude", "a", "one");
+        skill("claude", "b", "two");
+        let said = switch("skills", true, &[("a", "codex"), ("b", "codex"), ("a", "grok"), ("a", "claude")]).unwrap();
+        assert!(said.starts_with("Switched 3 on. 1 left alone: Claude Code has its own copy"), "{said}");
+        assert_eq!(skill_states("a"), json!({ "claude": "own", "codex": "on", "grok": "on" }));
+
+        for (what, pairs) in [("skills", vec![]), ("skills", vec![("../x", "codex")]), ("servers", vec![("gone", "codex")]), ("servers", vec![("one", "nothing")])] {
+            assert!(switch(what, true, &pairs).is_err(), "{what} {pairs:?}");
+        }
+    });
+}
+
+#[test]
+fn sync_puts_back_what_is_switched_on() {
+    run("sync_puts_back_what_is_switched_on", || {
+        all_apps();
+        let sync = || go(json!({ "do": "sync" }));
+        assert_eq!(sync().unwrap(), "Everything is already in sync");
+        add("docs", http(), &["codex", "claude"]).unwrap();
+        let id = add_text("Style", "Be brief.");
+        ok(json!({ "do": "toggle_instructions", "id": id, "app": "gemini", "on": true }));
+        skill("claude", "a", "one");
+        set_skill("a", "codex", true).unwrap();
+        assert_eq!(sync().unwrap(), "Everything is already in sync");
+
+        // Someone empties one app's settings, edits another's text, and deletes the shared copy.
+        files("codex").iter().for_each(|f| fs::write(f, "").unwrap());
+        write(&texts::file("gemini"), "My own words");
+        fs::remove_dir_all(shared_dir().join("a")).unwrap();
+        assert_eq!((server_states("docs")["codex"].as_str(), text_state("gemini").as_str()), ("missing", "changed"));
+        assert_eq!(sync().unwrap(), "Put 3 back in place");
+        assert_eq!((server_states("docs")["codex"].as_str(), text_state("gemini").as_str()), ("on", "on"));
+        assert_eq!(skill_states("a")["codex"], "on");
+        assert!(instructions().iter().any(|i| i["text"].as_str().unwrap().trim() == "My own words"), "the edit is kept");
+        ok(json!({ "do": "undo" }));
+        assert_eq!(read(&texts::file("gemini")), "My own words");
+        // What is switched off stays off.
+        assert_eq!(server_states("docs")["gemini"], "off");
+
+        // A file Exo can't read is said, and the rest is still put back.
+        ok(json!({ "do": "sync" }));
+        let broken = files("claude")[0].clone();
+        write(&broken, "{ not json");
+        write(&texts::file("gemini"), "Changed again");
+        let problem = sync().unwrap_err();
+        assert!(problem.contains("Put 1 back") && problem.contains("can't read Claude"), "{problem}");
+        assert_eq!((read(&broken).as_str(), text_state("gemini").as_str()), ("{ not json", "on"));
     });
 }
 

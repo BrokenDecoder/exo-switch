@@ -46,6 +46,7 @@ pub fn opencode(path: &Path) -> Option<Vec<Chat>> {
                 started: r.get::<_, Option<i64>>(3)?.unwrap_or(0) / 1000,
                 active: updated,
                 messages: Vec::new(),
+                ..Chat::default()
             })
         })?;
         for chat in found {
@@ -172,6 +173,7 @@ pub fn mcode(path: &Path) -> Option<Vec<Chat>> {
             started: r.get::<_, Option<i64>>(3)?.unwrap_or(0) / 1000,
             active: r.get::<_, Option<i64>>(4)?.unwrap_or(0) / 1000,
             messages: Vec::new(),
+            ..Chat::default()
         })
     })?;
     // Newer versions store one row per message; a chat is in one place or the other.

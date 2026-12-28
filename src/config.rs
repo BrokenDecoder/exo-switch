@@ -54,6 +54,12 @@ pub fn base_local_url() -> String {
     format!("http://{}", active_addr())
 }
 
+/// Tests and the UI demo have their own home folder. They must not touch the apps,
+/// windows or startup settings of this computer.
+pub fn sandboxed() -> bool {
+    cfg!(test) && std::env::var_os("EXO_TEST_PROFILE").is_some()
+}
+
 pub fn home_dir() -> PathBuf {
     #[cfg(test)]
     if let Some(dir) = std::env::var_os("EXO_TEST_PROFILE") {
@@ -1112,6 +1118,9 @@ pub fn delete_user_env_var(name: &str) {
 }
 
 pub fn is_auto_start_enabled() -> bool {
+    if sandboxed() {
+        return false;
+    }
     #[cfg(windows)]
     {
         use winreg::enums::HKEY_CURRENT_USER;
@@ -1138,6 +1147,9 @@ pub fn is_auto_start_enabled() -> bool {
 }
 
 pub fn set_auto_start(enabled: bool) -> Result<(), String> {
+    if sandboxed() {
+        return Err("Not in the demo.".to_string());
+    }
     #[cfg(windows)]
     {
         use winreg::enums::HKEY_CURRENT_USER;
