@@ -569,6 +569,8 @@ pub struct TokenUsage {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+    /// The part of `input` that was written to the cache.
+    pub written: u64,
 }
 
 impl TokenUsage {
@@ -582,6 +584,9 @@ impl TokenUsage {
         }
         if other.cached > self.cached {
             self.cached = other.cached;
+        }
+        if other.written > self.written {
+            self.written = other.written;
         }
     }
 }
@@ -616,10 +621,15 @@ pub fn extract_usage_tokens_full(val: &Value) -> TokenUsage {
         .or_else(|| u.get("cached_tokens"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
+    // Anthropic leaves the cached parts out of `input_tokens`; everyone else counts them in.
+    let part = |name: &str| u.get(name).and_then(|v| v.as_u64()).unwrap_or(0);
+    let written = part("cache_creation_input_tokens");
+    let left_out = part("cache_read_input_tokens") + written;
     TokenUsage {
-        input,
+        input: input + left_out,
         output,
         cached,
+        written,
     }
 }
 
@@ -1418,6 +1428,7 @@ pub struct AnthropicToResponsesSse {
     pub model: String,
     pub input_tokens: u64,
     pub cached_tokens: u64,
+    pub written_tokens: u64,
     pub output_tokens: u64,
     started: bool,
     text_open: bool,
@@ -1436,6 +1447,7 @@ impl AnthropicToResponsesSse {
             model: requested_model.to_string(),
             input_tokens: 0,
             cached_tokens: 0,
+            written_tokens: 0,
             output_tokens: 0,
             started: false,
             text_open: false,
@@ -1504,6 +1516,7 @@ impl AnthropicToResponsesSse {
                             .and_then(|v| v.as_u64())
                             .unwrap_or(0);
                         self.cached_tokens = self.cached_tokens.max(cache_read);
+                        self.written_tokens = self.written_tokens.max(cache_create);
                         self.input_tokens =
                             self.input_tokens.max(base_in + cache_read + cache_create);
                         if let Some(o) = u.get("output_tokens").and_then(|v| v.as_u64()) {

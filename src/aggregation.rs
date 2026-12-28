@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, sync::Arc};
 
-fn usable(cfg: &ProxyConfig, pid: &str, model: &str) -> bool {
+pub fn usable(cfg: &ProxyConfig, pid: &str, model: &str) -> bool {
     !pid.is_empty()
         && !pid.contains('/')
         && !model.trim().is_empty()
@@ -26,20 +26,86 @@ fn usable(cfg: &ProxyConfig, pid: &str, model: &str) -> bool {
         })
 }
 
+/// Claude Code only lists models with "claude" in their ID, so it gets this form.
+const CLAUDE_PREFIX: &str = "exo-claude/";
+
 pub fn parse(id: &str) -> Option<(&str, &str)> {
-    id.strip_prefix("exo/")?.split_once('/')
+    id.strip_prefix("exo/")
+        .or_else(|| id.strip_prefix(CLAUDE_PREFIX))?
+        .split_once('/')
+}
+
+pub fn unavailable(id: &str) -> String {
+    format!("Exo no longer offers the model \"{id}\" to this app. Pick another model, or add it again under Wiring & Engine > App Settings.")
+}
+
+pub fn is_qualified(id: &str) -> bool {
+    parse(id).is_some()
+}
+
+pub fn for_claude_code(id: &str) -> String {
+    match parse(id) {
+        Some((pid, model)) => format!("{CLAUDE_PREFIX}{pid}/{model}"),
+        None => id.to_string(),
+    }
+}
+
+/// The ID as it is saved, whichever form the app used.
+pub fn canonical(id: &str) -> Option<String> {
+    parse(id).map(|(pid, model)| format!("exo/{pid}/{model}"))
+}
+
+/// What a person sees in an app's model menu.
+pub fn label(id: &str) -> String {
+    match parse(id) {
+        Some((pid, model)) => format!("{model} ({pid})"),
+        None => id.to_string(),
+    }
+}
+
+/// The name an app shows for its connection to Exo.
+pub fn connection_name(provider: String, models: &[String]) -> String {
+    if models.iter().any(|m| is_qualified(m)) {
+        "Exo Switch".to_string()
+    } else {
+        provider
+    }
+}
+
+/// Models a person picked one by one are all written; a provider's whole catalog is cut.
+pub fn write_limit(models: &[String], catalog_limit: usize) -> usize {
+    if models.iter().any(|m| is_qualified(m)) {
+        usize::MAX
+    } else {
+        catalog_limit
+    }
+}
+
+/// Claude Code's own model list request, answered with its combined list.
+pub fn claude_model_list(cfg: &ProxyConfig, ids: &[String]) -> Value {
+    let data: Vec<_> = ids
+        .iter()
+        .filter_map(|id| {
+            let (pid, model) = parse(id).filter(|(pid, model)| usable(cfg, pid, model))?;
+            let name = &cfg.providers[pid].name;
+            Some(json!({"type":"model","id":for_claude_code(id),
+                "display_name":format!("{model} ({name})"),"description":format!("Exo Switch: {name}")}))
+        })
+        .collect();
+    json!({"data":data,"has_more":false})
 }
 
 pub fn resolve<'a>(cfg: &ProxyConfig, id: &'a str) -> Option<(&'a str, &'a str)> {
     let (pid, model) = parse(id)?;
-    (cfg.aggregated_models.iter().any(|s| s == id) && usable(cfg, pid, model))
+    let listed = cfg.aggregated_models.iter().any(|s| s == id) || crate::app_settings::is_listed(id);
+    (listed && usable(cfg, pid, model))
         .then_some((pid, model))
 }
 
 pub fn selected(cfg: &ProxyConfig) -> impl Iterator<Item = &String> {
     cfg.aggregated_models
         .iter()
-        .filter(|id| resolve(cfg, id).is_some())
+        .filter(|id| parse(id).is_some_and(|(pid, model)| usable(cfg, pid, model)))
 }
 
 pub fn model_list(cfg: &ProxyConfig) -> Value {
@@ -67,6 +133,11 @@ pub async fn catalog(State(state): State<Arc<AppState>>, Query(q): Query<Filters
         .collect::<BTreeSet<_>>();
     let needle = q.q.unwrap_or_default().trim().to_ascii_lowercase();
     let mut ids: BTreeSet<_> = selected(&cfg).cloned().collect();
+    ids.extend(
+        crate::app_settings::all_listed()
+            .into_iter()
+            .filter(|id| parse(id).is_some_and(|(pid, model)| usable(&cfg, pid, model))),
+    );
     if let Ok(probes) = state.probe_states.lock() {
         for (pid, e) in &cfg.providers {
             let scanned = probes.get(pid).into_iter().flat_map(|p| p.models.iter());

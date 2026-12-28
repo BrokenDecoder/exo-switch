@@ -41,6 +41,32 @@ fn claude_alias_map() -> &'static Mutex<HashMap<String, String>> {
     })
 }
 
+/// Reads the saved names again after they were put back by an undo.
+pub fn reload_claude_model_aliases() {
+    let saved = std::fs::read_to_string(crate::config::claude_desktop_aliases_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default();
+    if let Ok(mut map) = claude_alias_map().lock() {
+        *map = saved;
+    }
+}
+
+/// The combined-list ID behind the model name an app sent. `Err` if the name was
+/// Exo's but no longer stands for a model.
+pub fn combined_model_id(model: &str) -> Result<Option<String>, ()> {
+    let base = strip_one_m_suffix(model);
+    if let Some(id) = crate::aggregation::canonical(base) {
+        return Ok(Some(id));
+    }
+    let known = claude_alias_map().lock().ok().and_then(|m| m.get(base).cloned());
+    match known.as_deref().and_then(crate::aggregation::canonical) {
+        Some(id) => Ok(Some(id)),
+        None if crate::wiring::is_lasting_claude_route(base) => Err(()),
+        None => Ok(None),
+    }
+}
+
 pub fn register_claude_model_aliases(aliases: &[(String, String)]) {
     if let Ok(mut map) = claude_alias_map().lock() {
         map.clear();
@@ -81,7 +107,7 @@ fn normalize_claude_model_id(raw_id: &str) -> String {
     let clean = re.replace_all(raw_id, "$1-$2").to_string();
     if clean != raw_id {
         if let Ok(mut map) = claude_alias_map().lock() {
-            if map.len() >= 256 && !map.contains_key(&clean) {
+            if map.len() >= 4096 && !map.contains_key(&clean) {
                 map.clear();
             }
             map.insert(clean.clone(), raw_id.to_string());
@@ -994,6 +1020,7 @@ impl AppState {
                 input: in_tok,
                 output: out_tok,
                 cached: 0,
+                ..Default::default()
             },
         );
     }
@@ -1134,9 +1161,7 @@ impl AppState {
             append_proxy_event(
                 &snap.provider,
                 &credited_model,
-                in_tok,
-                cached_tok,
-                out_tok,
+                usage,
                 snap.ttft_ms,
                 status,
             );
@@ -1416,7 +1441,7 @@ fn decacher_replaces_only_the_cache_key() {
     assert_ne!(first["prompt_cache_key"], run()["prompt_cache_key"]);
 }
 
-fn rewrite_request_model(body: &Bytes, new_model: &str) -> Bytes {
+pub fn rewrite_request_model(body: &Bytes, new_model: &str) -> Bytes {
     if body.is_empty() || new_model.is_empty() {
         return body.clone();
     }
@@ -2510,7 +2535,7 @@ async fn forward(
         } else {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({"error":{"message":"Unknown or unavailable aggregated model."}})),
+                Json(json!({"error":{"message":crate::aggregation::unavailable(&req_model_any)}})),
             )
                 .into_response();
         }
@@ -3406,6 +3431,7 @@ async fn forward(
                                                             input: conv.input_tokens,
                                                             output: conv.output_tokens,
                                                             cached: conv.cached_tokens,
+                                                            written: conv.written_tokens,
                                                         },
                                                     );
                                                     return;
@@ -3431,6 +3457,7 @@ async fn forward(
                                             input: conv.input_tokens,
                                             output: conv.output_tokens,
                                             cached: conv.cached_tokens,
+                                            written: conv.written_tokens,
                                         },
                                     );
                                     return;
@@ -3453,6 +3480,7 @@ async fn forward(
                                         input: conv.input_tokens,
                                         output: conv.output_tokens,
                                         cached: conv.cached_tokens,
+                                        written: conv.written_tokens,
                                     },
                                 );
                             });
@@ -3628,6 +3656,7 @@ async fn forward(
                                                             input: conv.usage.0,
                                                             output: conv.usage.1,
                                                             cached: conv.usage.2,
+                                                            ..Default::default()
                                                         },
                                                     );
                                                     return;
@@ -3656,6 +3685,7 @@ async fn forward(
                                             input: conv.usage.0,
                                             output: conv.usage.1,
                                             cached: conv.usage.2,
+                                            ..Default::default()
                                         },
                                     );
                                     return;
@@ -3678,6 +3708,7 @@ async fn forward(
                                         input: conv.usage.0,
                                         output: conv.usage.1,
                                         cached: conv.usage.2,
+                                        ..Default::default()
                                     },
                                 );
                             });
@@ -3709,7 +3740,7 @@ async fn forward(
                         let mut detected_model = hdr_model;
                         let mut stream_tok = TokenUsage::default();
                         let mut broke_early = false;
-                        let mut peek_err = false;
+                        let mut peek_err: Option<String> = None;
                         let mut saw_visible_delta = false;
                         let mut peek_accum = String::new();
                         let mut peek_runaway: Option<Bytes> = None;
@@ -3794,8 +3825,8 @@ async fn forward(
                                         break;
                                     }
                                 }
-                                Err(_) => {
-                                    peek_err = true;
+                                Err(e) => {
+                                    peek_err = Some(e.to_string());
                                     break;
                                 }
                             }
@@ -3891,7 +3922,7 @@ async fn forward(
                         if clean_sub
                             .trim_end_matches('/')
                             .eq_ignore_ascii_case("responses")
-                            && (peek_err
+                            && (peek_err.is_some()
                                 || (!broke_early && !peek_insp.has_done && !peek_insp.has_err))
                         {
                             if sf_mode != crate::session_filter::FilterMode::Off
@@ -3989,6 +4020,13 @@ async fn forward(
                             }
 
                             let mre = model_bytes_regex();
+                            // The read error ended the peek, and reqwest reports it only once:
+                            // pass it on, or a cut answer would end like a finished one.
+                            let cut = futures_util::stream::iter(
+                                peek_err.map(|e| Err(std::io::Error::other(e))),
+                            );
+                            let mut stream =
+                                cut.chain(stream.map(|c| c.map_err(std::io::Error::other)));
 
                             while let Some(chunk_res) = stream.next().await {
                                 match chunk_res {
@@ -4055,6 +4093,7 @@ async fn forward(
                                         }
                                     }
                                     Err(e) => {
+                                        final_status = 502;
                                         let _ = tx
                                             .send(Err(std::io::Error::other(e.to_string())))
                                             .await;
@@ -4276,6 +4315,7 @@ async fn forward(
                                         }
                                     }
                                     Err(e) => {
+                                        final_status = 502;
                                         let _ = tx
                                             .send(Err(std::io::Error::other(e.to_string())))
                                             .await;

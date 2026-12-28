@@ -827,10 +827,23 @@ fn linux_autostart_path() -> PathBuf {
         .join("exo-switch.desktop")
 }
 
+/// Fixtures with their own profile keep user variables in memory, never in the real account.
+#[cfg(test)]
+fn test_env() -> Option<std::sync::MutexGuard<'static, std::collections::HashMap<String, String>>> {
+    static VARS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::LazyLock::new(Default::default);
+    std::env::var_os("EXO_TEST_PROFILE")?;
+    Some(VARS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 pub fn get_user_env_var(name: &str) -> String {
     let key = name.trim();
     if key.is_empty() {
         return String::new();
+    }
+    #[cfg(test)]
+    if let Some(vars) = test_env() {
+        return vars.get(key).cloned().unwrap_or_default();
     }
     // On Unix, read our synchronized managed env file first (and respect tombstones)
     // so we never invoke unsafe multi-threaded `std::env::set_var` / `remove_var`.
@@ -879,6 +892,11 @@ pub fn set_user_env_var(name: &str, value: &str) {
         return;
     }
     let clean = value.trim();
+    #[cfg(test)]
+    if let Some(mut vars) = test_env() {
+        vars.insert(key.to_string(), clean.to_string());
+        return;
+    }
     #[cfg(windows)]
     {
         std::env::set_var(key, clean);
@@ -912,6 +930,11 @@ pub fn set_user_env_var(name: &str, value: &str) {
 pub fn delete_user_env_var(name: &str) {
     let key = name.trim();
     if !is_valid_env_name(key) {
+        return;
+    }
+    #[cfg(test)]
+    if let Some(mut vars) = test_env() {
+        vars.remove(key);
         return;
     }
     #[cfg(windows)]

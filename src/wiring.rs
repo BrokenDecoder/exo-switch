@@ -5,6 +5,7 @@ use crate::config::{
     trace_line, ProviderEntry, ProxyConfig, EXO_CLAUDE_DESKTOP_PROFILE_ID,
     EXO_CLAUDE_DESKTOP_PROFILE_NAME,
 };
+use crate::aggregation::{connection_name, for_claude_code, is_qualified, label as model_label};
 use axum::http::HeaderMap;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
+pub const CLAUDE_MODEL_DISCOVERY: &str = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY";
 pub const CODEX_MODEL_PROVIDER_ID: &str = "custom";
 
 pub fn resolve_target_model(
@@ -100,6 +102,10 @@ pub fn filter_harness_models(
     available_models: &[String],
     requested_model: Option<&str>,
 ) -> Vec<String> {
+    // A list the user put together is written as it is.
+    if available_models.iter().any(|m| is_qualified(m)) {
+        return available_models.to_vec();
+    }
     let mut usable: Vec<String> = Vec::new();
     for m in available_models {
         let t = m.trim();
@@ -256,7 +262,7 @@ fn build_codex_model_entry(
 ) -> Value {
     let mut obj = template.as_object().cloned().unwrap_or_default();
     obj.insert("slug".to_string(), json!(slug));
-    obj.insert("display_name".to_string(), json!(slug));
+    obj.insert("display_name".to_string(), json!(model_label(slug)));
     obj.insert(
         "description".to_string(),
         json!(format!("{} ({})", slug, provider_name)),
@@ -371,7 +377,7 @@ fn escape_toml_basic_str(s: &str) -> String {
     out
 }
 
-fn reject_session_only(
+pub fn reject_session_only(
     cfg: &ProxyConfig,
     pid: &str,
     entry: &ProviderEntry,
@@ -401,6 +407,7 @@ pub fn wire_codex(
         return Err("Add a provider with an API key first.".to_string());
     };
     let entry = entry_ref.clone();
+    let display_name = connection_name(display_name, available_models);
     if !via_proxy && cfg.sessions.slots(&pid, &entry).is_some() {
         return Err("Session credentials require the Exo Switch proxy.".into());
     }
@@ -477,7 +484,7 @@ pub fn wire_codex(
 
     let mut harness_models =
         filter_harness_models("codex", &entry, available_models, requested_model);
-    if via_proxy {
+    if via_proxy && !available_models.iter().any(|m| is_qualified(m)) {
         for id in crate::aggregation::selected(cfg) {
             if !harness_models.contains(id) {
                 harness_models.push(id.clone());
@@ -648,6 +655,7 @@ pub fn wire_opencode(
         return Err("Add a provider with an API key first.".to_string());
     };
     reject_session_only(cfg, &pid, entry, "OpenCode")?;
+    let display_name = connection_name(display_name, available_models);
     let harness_models =
         filter_harness_models("opencode", entry, available_models, requested_model);
     let target_model = harness_models
@@ -691,7 +699,7 @@ pub fn wire_opencode(
         if !harness_models.is_empty() {
             let mut models_map = serde_json::Map::new();
             for m in &harness_models {
-                models_map.insert(m.clone(), json!({ "name": m }));
+                models_map.insert(m.clone(), json!({ "name": model_label(m) }));
             }
             exo_obj
                 .as_object_mut()
@@ -754,6 +762,7 @@ pub fn wire_cli_env(
         return Err("Add a provider with an API key first.".to_string());
     };
     reject_session_only(cfg, &pid, entry, "CLI Environment")?;
+    let display_name = connection_name(display_name, available_models);
     let harness_models = filter_harness_models("cli", entry, available_models, requested_model);
     let target_model = harness_models
         .first()
@@ -1593,7 +1602,10 @@ pub fn wire_claude_code(
         return Err("Add a provider with an API key first.".to_string());
     };
     reject_session_only(cfg, &pid, entry, "Claude Code")?;
-    let harness_models = filter_harness_models("claude", entry, available_models, requested_model);
+    let display_name = connection_name(display_name, available_models);
+    let picked_models = filter_harness_models("claude", entry, available_models, requested_model);
+    let combined = picked_models.iter().any(|m| is_qualified(m));
+    let harness_models: Vec<String> = picked_models.iter().map(|m| for_claude_code(m)).collect();
     let target_model = harness_models
         .first()
         .cloned()
@@ -1634,6 +1646,16 @@ pub fn wire_claude_code(
             *env_obj = json!({});
         }
         let map = env_obj.as_object_mut().unwrap();
+        // Claude Code asks Exo for the combined list at startup when this is on.
+        let was_combined = map
+            .get("ANTHROPIC_MODEL")
+            .and_then(Value::as_str)
+            .is_some_and(is_qualified);
+        if combined {
+            map.insert(CLAUDE_MODEL_DISCOVERY.into(), json!("1"));
+        } else if was_combined {
+            map.shift_remove(CLAUDE_MODEL_DISCOVERY);
+        }
         map.insert("ANTHROPIC_BASE_URL".into(), json!(local_url));
         map.insert("ANTHROPIC_AUTH_TOKEN".into(), json!("exo-local-key"));
         if let Some(ref m) = target_model {
@@ -1667,7 +1689,7 @@ pub fn wire_claude_code(
 
     // Also configure Claude Desktop 3P (deploymentMode="3p" + configLibrary profile + _meta.json)
     // using Claude Desktop's validated inferenceModels schema so Claude Desktop switches off 1P Free Plan.
-    let desktop_models = wire_claude_desktop_3p(&local_url, &harness_models)?;
+    let desktop_models = wire_claude_desktop_3p(&local_url, &picked_models)?;
 
     trace_line(&format!(
         "WIRE_CLAUDE     | pid={:<11} | model={} | models={} | desktop_models={} | url={}",
@@ -1738,6 +1760,28 @@ fn normalize_dotted_claude_id(raw: &str) -> String {
     re.replace_all(without_1m, "$1-$2").to_string()
 }
 
+const LASTING_ROUTE_PREFIX: &str = "claude-sonnet-5-exo";
+
+/// The same model always gets the same ID, so a chat opened before the list
+/// changed can't end up at another provider.
+fn lasting_claude_route_id(id: &str, used: &std::collections::HashSet<String>) -> String {
+    // FNV-1a: small, and the same in every version of Exo.
+    let mut number = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    loop {
+        let route = format!("{LASTING_ROUTE_PREFIX}{:09}", number % 1_000_000_000);
+        if !used.contains(&route) {
+            return route;
+        }
+        number = number.wrapping_add(1);
+    }
+}
+
+pub fn is_lasting_claude_route(model: &str) -> bool {
+    model.starts_with(LASTING_ROUTE_PREFIX)
+}
+
 fn next_claude_safe_route_id(used: &std::collections::HashSet<String>) -> String {
     const FALLBACK_SLOTS: &[&str] = &[
         "claude-sonnet-5",
@@ -1790,11 +1834,15 @@ fn build_claude_desktop_models(harness_models: &[String]) -> (Vec<Value>, Vec<(S
             }
             (norm, None)
         } else {
-            let safe_id = next_claude_safe_route_id(&used_ids);
+            let safe_id = if is_qualified(raw_trimmed) {
+                lasting_claude_route_id(raw_trimmed, &used_ids)
+            } else {
+                next_claude_safe_route_id(&used_ids)
+            };
             used_ids.insert(safe_id.clone());
             emitted_ids.insert(safe_id.clone());
             aliases.push((safe_id.clone(), raw_trimmed.to_string()));
-            (safe_id, Some(raw_trimmed.to_string()))
+            (safe_id, Some(model_label(raw_trimmed)))
         };
 
         let supports_1m = !route_id.to_ascii_lowercase().contains("haiku");
@@ -1929,6 +1977,7 @@ pub fn wire_gemini_cli(
         return Err("Add a provider with an API key first.".to_string());
     };
     reject_session_only(cfg, &pid, entry, "Gemini CLI")?;
+    let display_name = connection_name(display_name, available_models);
     let harness_models = filter_harness_models("gemini", entry, available_models, requested_model);
     let target_model = harness_models
         .first()
@@ -2082,7 +2131,8 @@ fn update_dsh_cordis_patch(
         pi_block.push_str("\n        models:");
         for m in harness_models {
             let q = yaml_quote(m);
-            pi_block.push_str(&format!("\n          - id: {}\n            name: {}", q, q));
+            let name = yaml_quote(&model_label(m));
+            pi_block.push_str(&format!("\n          - id: {}\n            name: {}", q, name));
         }
     }
     new_blocks.push(pi_block);
@@ -2098,6 +2148,25 @@ fn update_dsh_cordis_patch(
         .map_err(|e| format!("write cordis.patch.yml failed: {}", e))
 }
 
+/// The DeepSeek Harness Desktop profile, plus web and any other existing profiles.
+pub fn dsh_patch_targets() -> Vec<std::path::PathBuf> {
+    let profiles_dir = dsh_home_dir().join("profiles");
+    let mut patch_targets = vec![profiles_dir.join("desktop").join("cordis.patch.yml")];
+    let web_dir = profiles_dir.join("web");
+    if web_dir.exists() {
+        patch_targets.push(web_dir.join("cordis.patch.yml"));
+    }
+    if let Ok(rd) = fs::read_dir(&profiles_dir) {
+        for ent in rd.flatten() {
+            let p = ent.path().join("cordis.patch.yml");
+            if p.exists() && !patch_targets.contains(&p) {
+                patch_targets.push(p);
+            }
+        }
+    }
+    patch_targets
+}
+
 pub fn wire_deepseek_harness(
     cfg: &ProxyConfig,
     target_pid: Option<&str>,
@@ -2109,6 +2178,7 @@ pub fn wire_deepseek_harness(
         return Err("Add a provider with an API key first.".to_string());
     };
     reject_session_only(cfg, &pid, entry, "DeepSeek Harness")?;
+    let display_name = connection_name(display_name, available_models);
     let harness_models =
         filter_harness_models("deepseek", entry, available_models, requested_model);
     let target_model = harness_models
@@ -2124,21 +2194,7 @@ pub fn wire_deepseek_harness(
     let dsh_home = dsh_home_dir();
     update_dsh_credentials_yaml(&dsh_home, "EXO_PROXY_KEY", "exo-local-key")?;
 
-    // Update DeepSeek Harness Desktop profile (and web / any other existing profiles)
-    let profiles_dir = dsh_home.join("profiles");
-    let mut patch_targets = vec![profiles_dir.join("desktop").join("cordis.patch.yml")];
-    let web_dir = profiles_dir.join("web");
-    if web_dir.exists() {
-        patch_targets.push(web_dir.join("cordis.patch.yml"));
-    }
-    if let Ok(rd) = fs::read_dir(&profiles_dir) {
-        for ent in rd.flatten() {
-            let p = ent.path().join("cordis.patch.yml");
-            if p.exists() && !patch_targets.iter().any(|x| x == &p) {
-                patch_targets.push(p);
-            }
-        }
-    }
+    let patch_targets = dsh_patch_targets();
     for target in &patch_targets {
         update_dsh_cordis_patch(
             target,

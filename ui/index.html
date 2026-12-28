@@ -1005,6 +1005,9 @@
   }
   .preset-pill:hover { background: rgba(255, 255, 255, 0.09); color: var(--text); border-color: rgba(255, 255, 255, 0.18); }
   .preset-pill.active { background: rgba(255, 255, 255, 0.12); color: var(--text); border-color: rgba(255, 255, 255, 0.28); }
+  .preset-list { max-height: 230px; overflow-y: auto; margin-top: 8px; font-size: 12px; }
+  .preset-group { font-size: 11px; color: var(--text-2); margin: 10px 0 6px; }
+  .preset-group:first-child { margin-top: 0; }
   .preset-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
   .preset-hint {
     font-size: 11.5px; line-height: 1.45; color: var(--text-2);
@@ -1433,10 +1436,16 @@
               <div class="ua-dd" id="uaFilterDd">
                 <button class="ua-pill-btn" id="uaFilterBtn" type="button" onclick="toggleUaPop('uaFilterDd', event)">
                   <svg class="ua-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" stroke-linecap="round"/></svg>
-                  <span id="uaFilterLabel">Provider / Model</span>
+                  <span id="uaFilterLabel">App / Provider / Model</span>
                   <span class="ua-caret">&#9662;</span>
                 </button>
                 <div class="ua-pop ua-filter-pop">
+                  <div>
+                    <label class="ua-filter-lbl" for="uaSourceFilter">App</label>
+                    <select class="ua-filter-select" id="uaSourceFilter" onchange="applyUaFilters()">
+                      <option value="">All Apps</option>
+                    </select>
+                  </div>
                   <div>
                     <div class="ua-filter-lbl">Provider</div>
                     <select class="ua-filter-select" id="uaProvFilter" onchange="applyUaFilters()">
@@ -1505,6 +1514,9 @@
               <div class="ua-tabs">
                 <button class="ua-tab active" data-uatab="logs" type="button" onclick="setUaTab('logs')">
                   Request Logs <span class="ua-tab-cnt" id="uaCntLogs">0</span>
+                </button>
+                <button class="ua-tab" data-uatab="sources" type="button" onclick="setUaTab('sources')">
+                  Apps <span class="count-pill" id="uaCntSources">0</span>
                 </button>
                 <button class="ua-tab" data-uatab="providers" type="button" onclick="setUaTab('providers')">
                   Providers <span class="ua-tab-cnt" id="uaCntProvs">0</span>
@@ -1587,6 +1599,21 @@
             <div class="ctx" data-ctx="deepseek"><div class="cm-none">Reading session logs</div></div>
             <div><button class="btn btn-sm" onclick="wireClient('deepseek')">Wire DeepSeek</button></div>
           </div>
+        </div>
+
+        <!-- Undo and removal for every connected app -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <h3>App Settings</h3>
+              <span class="panel-sub">Give each app models from several providers, undo the last change, or take Exo out. Your own edits stay.</span>
+            </div>
+            <div class="panel-head-right">
+              <select class="limit-select" id="appSettingsAdd" aria-label="App to set up"></select>
+              <button class="btn btn-sm" onclick="AppSettings.choose(document.getElementById('appSettingsAdd').value)">Choose Models</button>
+            </div>
+          </div>
+          <div id="appSettingsList" aria-live="polite"></div>
         </div>
 
         <!-- Strict Model-Aware Failover & Circuit Breaker -->
@@ -1965,6 +1992,31 @@
 </div>
 
 <!-- Slide-over Provider Drawer -->
+<dialog class="tool-dialog" id="priceDialog" aria-labelledby="priceTitle">
+  <form onsubmit="event.preventDefault();Prices.save()">
+    <div class="modal-head">
+      <h3 id="priceTitle"></h3>
+      <button type="button" class="btn btn-ghost" onclick="Prices.close()">Close</button>
+    </div>
+    <section class="modal-body">
+      <p>US dollars per million tokens. A new price also applies to past usage.</p>
+      <div class="tool-bar">
+        <div class="field"><label for="price0">Input</label><input id="price0" type="number" min="0" max="100000" step="any" required /></div>
+        <div class="field"><label for="price1">Output</label><input id="price1" type="number" min="0" max="100000" step="any" required /></div>
+      </div>
+      <div class="tool-bar">
+        <div class="field"><label for="price2">Cached input</label><input id="price2" type="number" min="0" max="100000" step="any" placeholder="0" /></div>
+        <div class="field"><label for="price3">Writing to the cache (0 = same as input)</label><input id="price3" type="number" min="0" max="100000" step="any" placeholder="0" /></div>
+      </div>
+    </section>
+    <div class="modal-foot">
+      <output id="priceStatus" aria-live="polite"></output>
+      <button class="btn" type="button" id="priceReset" onclick="Prices.send(null)">Use Built-in Price</button>
+      <button class="btn btn-primary" type="submit">Save Price</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="tool-dialog" id="toolDialog" aria-labelledby="toolTitle">
   <div class="modal-head">
     <h3 id="toolTitle"></h3>
@@ -2016,7 +2068,8 @@
     <p>Codex OAuth uses streaming Responses at chatgpt.com. API keys use api.openai.com. No browser sign-in or token refresh. Reimport expired tokens.</p>
   </section>
   <section id="tool-catalog" class="modal-body" hidden>
-    <p>Publish selected models at <code>/v1/models</code>. Qualified IDs pin requests to one provider. Clear all to restore normal listing. Reactivate Codex through the proxy to refresh its picker.</p>
+    <p id="catalogAppHint" hidden>Pick models from any of your providers. Each one always goes to the provider shown with it. To add or remove a whole provider, choose it below, then use Select visible or Clear visible.</p>
+    <p id="catalogHint">Publish selected models at <code>/v1/models</code>. Qualified IDs pin requests to one provider. Clear all to restore normal listing. Reactivate Codex through the proxy to refresh its picker.</p>
     <div class="tool-bar">
       <div class="field"><label for="catalogProvider">Provider</label><select id="catalogProvider" onchange="filterCatalog()"></select></div>
       <div class="field"><label for="catalogSearch">Filter models</label><input id="catalogSearch" type="search" oninput="filterCatalog()" placeholder="Name or ID" /></div>
@@ -2027,6 +2080,7 @@
       <button class="btn" onclick="selectCatalog(null)">Clear all</button>
     </div>
     <div class="tool-list" id="catalogList"></div>
+    <div class="field" id="catalogDefaultField" hidden><label for="catalogDefault">Default model</label><select id="catalogDefault"></select></div>
   </section>
   <div class="modal-foot">
     <output id="toolStatus" aria-live="polite"></output>
@@ -2042,14 +2096,10 @@
     </div>
     <div class="modal-body scroll">
       <input type="hidden" id="fId" />
-      <div class="field">
-        <label>Quick Setup Preset</label>
-        <div class="preset-row" id="presetRow">
-          <button type="button" class="preset-pill" data-preset="openai" onclick="applyProviderPreset('openai')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#openai"/></svg>OpenAI / Relay</button>
-          <button type="button" class="preset-pill" data-preset="claude" onclick="applyProviderPreset('claude')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#claude"/></svg>Claude</button>
-          <button type="button" class="preset-pill" data-preset="deepseek" onclick="applyProviderPreset('deepseek')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#deepseek"/></svg>DeepSeek</button>
-          <button type="button" class="preset-pill" data-preset="openrouter" onclick="applyProviderPreset('openrouter')"><svg class="brand-i" width="14" height="14" fill="currentColor" aria-hidden="true"><use href="/_ui/brands.svg#openrouter"/></svg>OpenRouter</button>
-        </div>
+      <div class="field" id="presetField">
+        <label for="presetSearch">Vendor or plan</label>
+        <input id="presetSearch" type="search" autocomplete="off" placeholder="Search, or fill in the form yourself" oninput="Presets.filter()" />
+        <div class="preset-list scroll" id="presetList"></div>
         <div class="preset-hint" id="presetHint"></div>
       </div>
       <div class="field"><label>Provider Name</label><input id="fName" placeholder="e.g. 12ZX, Claude, DeepSeek, Custom Relay" /></div>
@@ -2316,7 +2366,7 @@ function switchView(name) {
   renderActiveView();
   if (name === 'tokens') fetchUsageAnalytics(false);
   if (name === 'changelog') Changelog.load();
-  if (name === 'wiring') Context.refresh();
+  if (name === 'wiring') { Context.refresh(); AppSettings.refresh(); }
   if (name === 'dubias') Dubias.open();
   requestAnimationFrame(() => positionIndicator('navTabs', 'navIndicator', '.nav-tab.active'));
 }
@@ -2735,6 +2785,7 @@ function renderTraffic() {
 }
 
 const UA = {
+  source: '',
   range: 'today',
   start: '',
   end: '',
@@ -2873,23 +2924,25 @@ function drillUaDay(iso) {
 }
 
 function applyUaFilters() {
+  UA.source = document.getElementById('uaSourceFilter').value || '';
   UA.provider = document.getElementById('uaProvFilter').value || '';
   UA.model = document.getElementById('uaModelFilter').value || '';
   UA.status = document.getElementById('uaStatusFilter').value || '';
-  const active = !!(UA.provider || UA.model);
+  const active = !!(UA.source || UA.provider || UA.model);
   document.getElementById('uaFilterBtn').classList.toggle('active', active);
   document.getElementById('uaFilterLabel').textContent = active
-    ? [UA.provider, UA.model].filter(Boolean).join(' · ')
-    : 'Provider / Model';
+    ? [UA.source, UA.provider, UA.model].filter(Boolean).join(' · ')
+    : 'App / Provider / Model';
   fetchUsageAnalytics(true);
 }
 
 function clearUaFilters() {
-  UA.provider = ''; UA.model = '';
+  UA.source = ''; UA.provider = ''; UA.model = '';
+  document.getElementById('uaSourceFilter').value = '';
   document.getElementById('uaProvFilter').value = '';
   document.getElementById('uaModelFilter').value = '';
   document.getElementById('uaFilterBtn').classList.remove('active');
-  document.getElementById('uaFilterLabel').textContent = 'Provider / Model';
+  document.getElementById('uaFilterLabel').textContent = 'App / Provider / Model';
   closeUaPops();
   fetchUsageAnalytics(true);
 }
@@ -2928,6 +2981,7 @@ async function fetchUsageAnalytics(force = false) {
     qs.set('start', UA.start);
     qs.set('end', UA.end || UA.start);
   }
+  if (UA.source) qs.set('source', UA.source);
   if (UA.provider) qs.set('provider', UA.provider);
   if (UA.model) qs.set('model', UA.model);
   if (UA.status) qs.set('status', UA.status);
@@ -2961,7 +3015,7 @@ function renderTokens() {
 
   document.getElementById('navTokCount').textContent = fmtTokSmart(s.total_tokens || 0);
   document.getElementById('uaKpiCost').textContent = fmtUsd(s.total_cost || 0);
-  document.getElementById('uaKpiCostSub').textContent = s.avg_ttft_ms ? `First token in ${s.avg_ttft_ms >= 1000 ? (s.avg_ttft_ms / 1000).toFixed(1) + 's' : s.avg_ttft_ms + 'ms'}` : 'At list API prices';
+  document.getElementById('uaKpiCostSub').textContent = s.unpriced_tokens ? `${fmtTokSmart(s.unpriced_tokens)} tokens have no price` : s.avg_ttft_ms ? `First token in ${s.avg_ttft_ms >= 1000 ? (s.avg_ttft_ms / 1000).toFixed(1) + 's' : s.avg_ttft_ms + 'ms'}` : 'At list API prices';
   document.getElementById('uaKpiReqs').textContent = fmtTokExact(s.total_requests || 0);
   document.getElementById('uaKpiReqsSub').textContent = `${s.success_rate ?? 100}% success · ${s.failed_requests || 0} failed`;
   document.getElementById('uaKpiTok').textContent = fmtTokSmart(s.total_tokens || 0);
@@ -2978,10 +3032,12 @@ function renderTokens() {
   const mSel = document.getElementById('uaModelFilter');
   const provOpts = d.filter_options?.providers || [];
   const modOpts = d.filter_options?.models || [];
+  document.getElementById('uaSourceFilter').innerHTML = '<option value="">All Apps</option>' + (d.filter_options?.sources || []).map(x => `<option value="${esc(x)}" ${x === UA.source ? 'selected' : ''}>${esc(x)}</option>`).join('');
   pSel.innerHTML = '<option value="">All Providers</option>' + provOpts.map(x => `<option value="${esc(x)}" ${x === UA.provider ? 'selected' : ''}>${esc(x)}</option>`).join('');
   mSel.innerHTML = '<option value="">All Models</option>' + modOpts.map(x => `<option value="${esc(x)}" ${x === UA.model ? 'selected' : ''}>${esc(x)}</option>`).join('');
 
   document.getElementById('uaCntLogs').textContent = fmtTokExact(s.total_requests || 0);
+  document.getElementById('uaCntSources').textContent = (d.sources || []).length;
   document.getElementById('uaCntProvs').textContent = (d.providers || []).length;
   document.getElementById('uaCntModels').textContent = (d.models || []).length;
 
@@ -3101,13 +3157,14 @@ function renderUaTable() {
     return;
   }
 
-  if (UA.tab === 'providers') {
-    thead.innerHTML = '<tr><th>Provider</th><th>Requests</th><th>Est. Cost</th><th>Fresh Input</th><th>Cached</th><th>Output</th><th>Total Tokens</th><th>Cache Hit</th></tr>';
-    const rows = d.providers || [];
+  if (UA.tab === 'providers' || UA.tab === 'sources') {
+    const what = UA.tab === 'sources' ? 'source' : 'provider';
+    thead.innerHTML = `<tr><th>${what === 'source' ? 'App' : 'Provider'}</th><th>Requests</th><th>Est. Cost</th><th>Fresh Input</th><th>Cached</th><th>Output</th><th>Total Tokens</th><th>Cache Hit</th></tr>`;
+    const rows = d[what + 's'] || [];
     tbody.innerHTML = rows.length === 0
-      ? '<tr><td colspan="8" style="color:var(--text-3);text-align:center;padding:24px">No provider usage in this timeframe.</td></tr>'
+      ? '<tr><td colspan="8" style="color:var(--text-3);text-align:center;padding:24px">No usage in this timeframe.</td></tr>'
       : rows.map(r => `<tr>
-        <td style="font-weight:600">${esc(r.provider)}</td>
+        <td style="font-weight:600">${esc(r[what])}</td>
         <td>${fmtTokExact(r.requests)}</td>
         <td style="color:#FBBF24;font-weight:600">${fmtUsd(r.cost)}</td>
         <td style="color:#38BDF8">${fmtTokSmart(r.fresh_input)}</td>
@@ -3119,10 +3176,10 @@ function renderUaTable() {
     return;
   }
 
-  thead.innerHTML = '<tr><th>Model</th><th>Provider</th><th>Requests</th><th>Est. Cost</th><th>Fresh Input</th><th>Cached</th><th>Output</th><th>Total Tokens</th><th>Cache Hit</th></tr>';
+  thead.innerHTML = '<tr><th>Model</th><th>Provider</th><th>Requests</th><th>Est. Cost</th><th>Fresh Input</th><th>Cached</th><th>Output</th><th>Total Tokens</th><th>Cache Hit</th><th>Price per 1M</th></tr>';
   const rows = d.models || [];
   tbody.innerHTML = rows.length === 0
-    ? '<tr><td colspan="9" style="color:var(--text-3);text-align:center;padding:24px">No model usage in this timeframe.</td></tr>'
+    ? '<tr><td colspan="10" style="color:var(--text-3);text-align:center;padding:24px">No model usage in this timeframe.</td></tr>'
     : rows.map(r => `<tr>
       <td style="font-weight:600">${esc(r.model)}</td>
       <td style="color:var(--text-2)">${esc(r.provider)}</td>
@@ -3133,8 +3190,39 @@ function renderUaTable() {
       <td>${fmtTokSmart(r.output_tokens)}</td>
       <td style="font-weight:600">${fmtTokSmart(r.tokens)}</td>
       <td style="color:#34D399">${Number(r.cache_hit_rate || 0).toFixed(1)}%</td>
+      <td><button class="btn btn-sm" type="button" data-model="${esc(r.model)}" onclick="Prices.open(this.dataset.model)" title="Change the price of ${esc(r.model)}">${r.price ? `$${r.price[0]} in · $${r.price[1]} out${r.own_price ? ' · yours' : ''}` : 'Set price'}</button></td>
     </tr>`).join('');
 }
+
+const Prices = {
+  model: '',
+  open(model) {
+    const row = (UA.data?.models || []).find(m => m.model === model) || {};
+    this.model = model;
+    byId('priceTitle').textContent = 'Price of ' + model;
+    byId('priceStatus').textContent = '';
+    byId('priceReset').hidden = !row.own_price;
+    for (let i = 0; i < 4; i++) byId('price' + i).value = row.price ? row.price[i] : '';
+    byId('priceDialog').showModal();
+  },
+  close() { byId('priceDialog').close(); },
+  save() { return this.send([0, 1, 2, 3].map(i => Number(byId('price' + i).value) || 0)); },
+  async send(price) {
+    try {
+      const r = await fetch('/_api/usage-prices', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ model: this.model, price })
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.message);
+    } catch (e) {
+      byId('priceStatus').textContent = e.message || 'Could not save the price.';
+      return;
+    }
+    this.close();
+    toast(price ? 'Price saved' : 'Using the built-in price');
+    await fetchUsageAnalytics(true);
+  }
+};
 
 function applyMascotSetting() {
   const hide = !!S.settings.hide_mascot;
@@ -3576,6 +3664,7 @@ async function wireClient(kind, viaProxy = true) {
     restart_app: S.restart_codex_on_switch,
     model: pickedModel()
   });
+  AppSettings.refresh();
 }
 
 async function applySessionPreset(mode, turnMax, keepRecent, rotateAfter) {
@@ -3630,6 +3719,8 @@ const toolLabels = {
   catalog: ['Model aggregation', 'Save selection']
 };
 let activeTool, openedFile, catalogRows, catalogSelection;
+/* The app whose models are being picked, or null for the shared /v1/models list. */
+let catalogApp = null;
 
 function toolStatus(message, problem = false) {
   toolEl('toolStatus').textContent = message;
@@ -3669,11 +3760,15 @@ async function toolTask(task) {
   }
 }
 
-function openTool(kind) {
+function openTool(kind, app = null) {
   activeTool = kind;
+  catalogApp = app;
   for (const section of Object.keys(toolLabels)) toolEl('tool-' + section).hidden = section !== kind;
-  toolEl('toolTitle').textContent = toolLabels[kind][0];
-  toolEl('toolSave').textContent = toolLabels[kind][1];
+  toolEl('toolTitle').textContent = app ? 'Models for ' + app.name : toolLabels[kind][0];
+  toolEl('toolSave').textContent = app ? 'Save and connect' : toolLabels[kind][1];
+  toolEl('catalogAppHint').hidden = !app;
+  toolEl('catalogDefaultField').hidden = !app;
+  toolEl('catalogHint').hidden = !!app;
   toolEl('toolSave').disabled = false;
   toolStatus('');
   toolDialog.showModal();
@@ -3786,6 +3881,7 @@ async function importSessionAuth() {
 
 function loadCatalog() {
   catalogRows = null;
+  toolEl('catalogDefault').replaceChildren();
   toolEl('catalogList').replaceChildren();
   toolEl('catalogSearch').value = '';
   const provider = toolEl('catalogProvider');
@@ -3793,7 +3889,7 @@ function loadCatalog() {
   return toolTask(async () => {
     const d = await toolRequest('aggregation/catalog');
     catalogRows = d.models;
-    const selected = new Set(d.selected);
+    const selected = new Set(catalogApp ? catalogApp.models : d.selected);
     catalogSelection = new Set(catalogRows.filter(row => selected.has(row.id)).map(row => row.id));
     for (const [id, name] of new Map(catalogRows.map(row => [row.provider_id,row.provider])))
       provider.append(new Option(name, id));
@@ -3827,7 +3923,12 @@ function filterCatalog() {
 }
 
 function catalogCount() {
-  toolStatus(catalogSelection.size + ' selected · ' + toolEl('catalogList').children.length + ' visible');
+  toolStatus(catalogSelection.size + ' selected · ' + toolEl('catalogList').querySelectorAll('input').length + ' visible');
+  if (!catalogApp) return;
+  const pick = toolEl('catalogDefault');
+  const current = pick.value || catalogApp.models[0];
+  pick.replaceChildren(...[...catalogSelection].map(id => new Option(id.replace(/^exo\//, ''), id)));
+  if (catalogSelection.has(current)) pick.value = current;
 }
 
 function selectCatalog(mode) {
@@ -3849,6 +3950,7 @@ function saveTool() {
     return;
   }
   return toolTask(async () => {
+    if (catalogApp) return AppSettings.saveModels();
     await toolRequest('aggregation/catalog', [...catalogSelection]);
     toolStatus('Saved. ' + (catalogSelection.size ? 'Published ' + catalogSelection.size + ' models.' : 'Normal listing restored.'));
   });
@@ -4189,12 +4291,79 @@ async function resetUsageStats() {
   toast('Usage stats reset');
   fetchState();
 }
+const AppSettings = {
+  apps: [],
+  async refresh() {
+    const list = document.getElementById('appSettingsList');
+    try {
+      const r = await fetch('/_api/app-settings', { cache: 'no-store' });
+      if (!r.ok) throw Error('HTTP ' + r.status);
+      this.apps = (await r.json()).apps;
+      const pick = document.getElementById('appSettingsAdd');
+      const picked = pick.value;
+      pick.replaceChildren(...this.apps.map(a => new Option(a.name, a.id)));
+      if (picked) pick.value = picked;
+      list.innerHTML = this.apps.filter(a => a.connected || a.steps || a.problem).map(a => this.row(a)).join('')
+        || '<div class="sys-row"><div class="sys-desc">No app is connected to Exo yet.</div></div>';
+    } catch (e) {
+      list.innerHTML = '<div class="sys-row"><div class="sys-desc">Couldn\'t load app settings. Reopen this page to try again.</div></div>';
+    }
+  },
+  row(a) {
+    const when = a.last ? new Date(a.last.time).toLocaleString() : '';
+    const detail = a.problem || (a.last ? a.last.what + ' ' + when : 'Connected before Exo kept undo steps.');
+    const gone = a.models.filter(id => !S.providers?.some(p => p.id === id.split('/')[1])).length;
+    const warning = gone ? `<div class="sys-desc">${gone} of its models can't be used because the provider was removed. Open Models and save to clean up.</div>` : '';
+    return `<div class="sys-row">
+      <div class="sys-info">
+        <div class="sys-title">${esc(a.name)} <span class="tag ${a.connected ? 't-online' : 't-muted'}">${a.connected ? 'Connected' : 'Not connected'}</span></div>
+        <div class="sys-desc">${esc(detail)}</div>${warning}
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0">
+        <button class="btn btn-sm" aria-label="Choose models for ${esc(a.name)}" onclick="AppSettings.choose('${esc(a.id)}')">Models${a.models.length ? ` (${a.models.length})` : ''}</button>
+        <button class="btn btn-sm" ${a.steps ? '' : 'disabled'} aria-label="Undo last change to ${esc(a.name)}" onclick="AppSettings.run('${esc(a.id)}','undo',this)">Undo${a.steps ? ` (${a.steps})` : ''}</button>
+        <button class="btn btn-sm" ${a.connected || a.steps ? '' : 'disabled'} aria-label="Remove Exo from ${esc(a.name)}" onclick="AppSettings.run('${esc(a.id)}','remove',this)">Remove Exo</button>
+      </div>
+    </div>`;
+  },
+  choose(id) {
+    const app = this.apps.find(a => a.id === id);
+    if (app) openTool('catalog', app);
+  },
+  async saveModels() {
+    const first = toolEl('catalogDefault').value;
+    const ids = [...catalogSelection].filter(id => id !== first);
+    if (first) ids.unshift(first);
+    const r = await fetch('/_api/app-settings/' + encodeURIComponent(catalogApp.id) + '/models', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(ids)
+    });
+    const d = await r.json();
+    toolStatus(d.message, !d.ok);
+    await this.refresh();
+    fetchState();
+  },
+  async run(id, action, btn) {
+    const app = this.apps.find(a => a.id === id);
+    if (action === 'remove' && !confirm(`Remove Exo from ${app.name}? This also clears its undo steps. You can connect it again anytime.`)) return;
+    btn.disabled = true;
+    try {
+      const r = await fetch('/_api/app-settings/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+      const d = await r.json();
+      if (d.ok) toast(d.message); else alert(d.message);
+    } catch (e) {
+      toast('Exo didn\'t answer. Check that it is running and try again.');
+    }
+    await this.refresh();
+    fetchState();
+  }
+};
 async function restoreCodexBackup() {
   if (!confirm('Restore your original ~/.codex/config.toml from backup?')) return;
   const r = await fetch('/_api/wire/codex/restore', { method: 'POST' });
   const d = await r.json();
   toast(d.message || 'Done');
   fetchState();
+  AppSettings.refresh();
 }
 async function toggleAutoStart() {
   const next = !S.auto_start;
@@ -4421,8 +4590,8 @@ function renderSwatches() {
   ).join('');
 }
 function openDrawer() {
-  document.querySelectorAll('#presetRow .preset-pill').forEach(b => b.classList.remove('active'));
-  const _ph = document.getElementById('presetHint'); if (_ph) _ph.classList.remove('show');
+  toolEl('presetField').hidden = false;
+  Presets.open();
 
   document.getElementById('drawerTitle').textContent = 'Add Provider';
   KeyList.load([]);
@@ -4439,6 +4608,7 @@ async function editSelected() {
   if (S.providers.find(p => p.id === selectedPid)?.session_only) return openTool('auth');
   const r = await fetch('/_api/provider/' + encodeURIComponent(selectedPid));
   const p = await r.json();
+  toolEl('presetField').hidden = true;
   document.getElementById('drawerTitle').textContent = 'Edit ' + (p.name || selectedPid);
   document.getElementById('fId').value = selectedPid;
   document.getElementById('fName').value = p.name || '';
@@ -4895,54 +5065,86 @@ async function applyAppUpdate() {
 }
 
 
-const PROVIDER_PRESETS = {
-  openai: {
-    name: '', sub: '', url: '', env: 'OPENAI_API_KEY', proto: 'auto', accent: '#22C55E',
-    hint: 'Standard OpenAI-compatible relay. Auto-bridges <code>/v1/responses</code>, <code>/v1/chat/completions</code>, and <code>/v1/messages</code> automatically.'
+const PRESET_ACCENTS = { 'Model makers': '#22C55E', 'Coding plans': '#38BDF8', 'Hosts': '#A855F7', 'On this PC': '#E86A33' };
+/* Local servers need no key, but Exo only uses providers that have one. */
+const LOCAL_KEY = 'local';
+const Presets = {
+  all: [],
+  async open() {
+    toolEl('presetSearch').value = '';
+    toolEl('presetHint').classList.remove('show');
+    this.picked = null;
+    try {
+      if (!this.all.length) this.all = await fetch('/_ui/presets.json').then(r => r.json());
+    } catch {
+      toolEl('presetList').textContent = 'Could not load the vendor list. You can still fill in the form.';
+      return;
+    }
+    this.filter();
   },
-  claude: {
-    name: 'Claude (Anthropic)', sub: 'Anthropic /v1/messages · Bridged to Codex',
-    url: 'https://api.anthropic.com/v1', env: 'ANTHROPIC_API_KEY', proto: 'anthropic', accent: '#E86A33',
-    hint: 'Works with official <code>api.anthropic.com</code> or Claude relays (e.g. <code>routixai.online/v1</code>). Auto-bridges into Codex with prompt caching &amp; works natively in Claude Code.'
+  filter() {
+    const words = toolEl('presetSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = toolEl('presetList');
+    list.replaceChildren();
+    for (const group of Object.keys(PRESET_ACCENTS)) {
+      const found = this.all.filter(p => p.group === group
+        && words.every(w => (p.name + ' ' + p.id + ' ' + p.base_url + ' ' + group).toLowerCase().includes(w)));
+      if (!found.length) continue;
+      const title = document.createElement('div');
+      title.className = 'preset-group';
+      title.textContent = group;
+      const row = document.createElement('div');
+      row.className = 'preset-row';
+      for (const p of found) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'preset-pill';
+        pill.textContent = p.name;
+        pill.classList.toggle('active', this.picked === p.id);
+        pill.setAttribute('aria-pressed', this.picked === p.id);
+        pill.onclick = () => this.apply(p, pill);
+        row.append(pill);
+      }
+      list.append(title, row);
+    }
+    if (!list.children.length) list.textContent = 'No match. Fill in the form below to add any other provider.';
   },
-  deepseek: {
-    name: 'DeepSeek', sub: 'DeepSeek V3 / Reasoner · Bridged to Codex',
-    url: 'https://api.deepseek.com/v1', env: 'DEEPSEEK_API_KEY', proto: 'chat_completions', accent: '#38BDF8',
-    hint: 'Paste your DeepSeek API key and click <b>Activate</b>. Auto-bridges <code>deepseek-chat</code> &amp; <code>deepseek-reasoner</code> into Codex with tool normalization.'
+  /* A name that is free, so a second account sits next to the first. */
+  freeName(name) {
+    const slug = n => n.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const taken = new Set((S.providers || []).map(p => p.id));
+    let free = name;
+    for (let n = 2; taken.has(slug(free)); n++) free = name + ' ' + n;
+    return [free, free === name ? '' : '_' + free.split(' ').pop()];
   },
-  openrouter: {
-    name: 'OpenRouter', sub: 'Multi-model gateway (Claude, DeepSeek, GPT)',
-    url: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', proto: 'auto', accent: '#A855F7',
-    hint: 'Run Claude, DeepSeek, or GPT models through one key. Select any model after saving and click <b>Activate</b>.'
+  apply(p, pill) {
+    this.picked = p.id;
+    document.querySelectorAll('#presetList .preset-pill').forEach(b => {
+      b.classList.toggle('active', b === pill);
+      b.setAttribute('aria-pressed', b === pill);
+    });
+    const [name, suffix] = this.freeName(p.name);
+    const local = p.group === 'On this PC';
+    toolEl('fName').value = name;
+    toolEl('fSub').value = p.group;
+    toolEl('fUrl').value = p.base_url;
+    toolEl('fEnv').value = p.env_key + suffix;
+    toolEl('fDefModel').value = p.model;
+    toolEl('fProtocol').value = p.protocol;
+    if (local) KeyList.load([LOCAL_KEY]);
+    else if (toolEl('fKeys').value.trim() === LOCAL_KEY) KeyList.load([]);
+    drawerAccent = PRESET_ACCENTS[p.group];
+    renderSwatches();
+    const link = document.createElement('a');
+    link.href = p.website;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = new URL(p.website).host;
+    toolEl('presetHint').replaceChildren(
+      local ? 'Start ' + p.name + ' on this PC first, then save. More at ' : 'Paste your API key below, then save. Get one at ', link, '.');
+    toolEl('presetHint').classList.add('show');
   }
 };
-
-function applyProviderPreset(key) {
-  const p = PROVIDER_PRESETS[key];
-  if (!p) return;
-  document.querySelectorAll('#presetRow .preset-pill').forEach(b => {
-    b.classList.toggle('active', b.dataset.preset === key);
-  });
-  const hintEl = document.getElementById('presetHint');
-  if (hintEl) {
-    hintEl.innerHTML = p.hint;
-    hintEl.classList.add('show');
-  }
-  const fName = document.getElementById('fName');
-  const fSub = document.getElementById('fSub');
-  const fUrl = document.getElementById('fUrl');
-  const fEnv = document.getElementById('fEnv');
-  const fProto = document.getElementById('fProtocol');
-  if (p.name) fName.value = p.name;
-  if (p.sub) fSub.value = p.sub;
-  if (p.url) fUrl.value = p.url;
-  if (p.env) fEnv.value = p.env;
-  if (fProto) fProto.value = p.proto;
-  if (typeof drawerAccent !== 'undefined') {
-    drawerAccent = p.accent;
-    if (typeof renderSwatches === 'function') renderSwatches();
-  }
-}
 
 </script>
 </body>

@@ -2,6 +2,7 @@
 
 mod aggregation;
 mod anti_luna;
+mod app_settings;
 mod auth_import;
 mod cc_compat;
 mod changelog;
@@ -17,6 +18,7 @@ mod notices;
 mod overlay;
 mod privacy;
 mod probe;
+mod presets;
 mod providers;
 mod proxy;
 #[cfg(test)]
@@ -788,6 +790,20 @@ async fn api_usage_sync(State(state): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
+#[derive(serde::Deserialize)]
+struct PriceReq {
+    model: String,
+    /// Dollars per million tokens. `null` goes back to the built-in price.
+    price: Option<usage_sync::prices::Price>,
+}
+
+async fn api_set_price(Json(req): Json<PriceReq>) -> Response {
+    match usage_sync::prices::set(&req.model, req.price) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": e }))).into_response(),
+    }
+}
+
 async fn api_usage_reset(State(state): State<Arc<AppState>>) -> Json<Value> {
     state.reset_usage_stats();
     Json(json!({ "ok": true }))
@@ -887,16 +903,22 @@ async fn api_save_provider(
         fallback.clear();
     }
 
-    let pid = req
+    let edited = req
         .id
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| slugify_provider_id(&name));
+        .map(|s| s.to_string());
+    let is_new = edited.is_none();
+    let pid = edited.unwrap_or_else(|| slugify_provider_id(&name));
+    let taken = format!("You already have a provider named {name}. Edit that one, or choose another name.");
 
     let env_sync = state.update_config(|cfg| {
         let prev = cfg.providers.get(&pid).cloned();
+        // Saving over it would lose its keys.
+        if is_new && prev.is_some() {
+            return None;
+        }
         let env_key = req
             .env_key
             .filter(|s| !s.trim().is_empty())
@@ -981,8 +1003,11 @@ async fn api_save_provider(
             cfg.default_provider = pid.clone();
         }
         let _ = save_config(cfg);
-        env_pair
+        Some(env_pair)
     });
+    let Some(env_sync) = env_sync else {
+        return (StatusCode::CONFLICT, Json(json!({ "ok": false, "message": taken }))).into_response();
+    };
 
     if !env_sync.0.trim().is_empty() && !env_sync.1.trim().is_empty() {
         set_user_env_var(&env_sync.0, &env_sync.1);
@@ -1573,14 +1598,16 @@ async fn api_activate_provider(
     let res = state.update_config(|cfg| {
         let via_proxy = req.via_proxy.unwrap_or(cfg.wire_via_proxy);
         let restart_app = req.restart_app.unwrap_or(cfg.restart_codex_on_switch);
-        wire_codex(
-            cfg,
-            Some(&pid),
-            via_proxy,
-            restart_app,
-            req.model.as_deref(),
-            &available_models,
-        )
+        app_settings::apply("codex", || {
+            wire_codex(
+                cfg,
+                Some(&pid),
+                via_proxy,
+                restart_app,
+                req.model.as_deref(),
+                &available_models,
+            )
+        })
     });
     if res.is_ok() {
         if let Ok(mut w) = state.codex_watcher.lock() {
@@ -1617,14 +1644,16 @@ async fn api_wire_codex(
     let res = state.update_config(|cfg| {
         let via_proxy = req.via_proxy.unwrap_or(cfg.wire_via_proxy);
         let restart_app = req.restart_app.unwrap_or(cfg.restart_codex_on_switch);
-        wire_codex(
-            cfg,
-            req.provider_id.as_deref(),
-            via_proxy,
-            restart_app,
-            req.model.as_deref(),
-            &available_models,
-        )
+        app_settings::apply("codex", || {
+            wire_codex(
+                cfg,
+                req.provider_id.as_deref(),
+                via_proxy,
+                restart_app,
+                req.model.as_deref(),
+                &available_models,
+            )
+        })
     });
     if res.is_ok() {
         if let Ok(mut w) = state.codex_watcher.lock() {
@@ -1640,7 +1669,7 @@ async fn api_wire_codex(
 }
 
 async fn api_wire_codex_restore(State(state): State<Arc<AppState>>) -> Response {
-    let res = restore_codex_backup();
+    let res = app_settings::replace("codex", restore_codex_backup);
     if res.is_ok() {
         if let Ok(mut w) = state.codex_watcher.lock() {
             w.invalidate();
@@ -1665,13 +1694,16 @@ async fn api_wire_opencode(
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response(),
     };
     let restart_app = req.restart_app.unwrap_or(cfg.restart_codex_on_switch);
-    match wire_opencode(
-        &cfg,
-        req.provider_id.as_deref(),
-        req.model.as_deref(),
-        restart_app,
-        &available_models,
-    ) {
+    let result = app_settings::apply("opencode", || {
+        wire_opencode(
+            &cfg,
+            req.provider_id.as_deref(),
+            req.model.as_deref(),
+            restart_app,
+            &available_models,
+        )
+    });
+    match result {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response(),
         Err(msg) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response()
@@ -1689,12 +1721,15 @@ async fn api_wire_cli(
         Ok(m) => m,
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response(),
     };
-    match wire_cli_env(
-        &cfg,
-        req.provider_id.as_deref(),
-        req.model.as_deref(),
-        &available_models,
-    ) {
+    let result = app_settings::apply("cli", || {
+        wire_cli_env(
+            &cfg,
+            req.provider_id.as_deref(),
+            req.model.as_deref(),
+            &available_models,
+        )
+    });
+    match result {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response(),
         Err(msg) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response()
@@ -1713,13 +1748,16 @@ async fn api_wire_claude(
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response(),
     };
     let restart_app = req.restart_app.unwrap_or(cfg.restart_codex_on_switch);
-    match wire_claude_code(
-        &cfg,
-        req.provider_id.as_deref(),
-        req.model.as_deref(),
-        restart_app,
-        &available_models,
-    ) {
+    let result = app_settings::apply("claude", || {
+        wire_claude_code(
+            &cfg,
+            req.provider_id.as_deref(),
+            req.model.as_deref(),
+            restart_app,
+            &available_models,
+        )
+    });
+    match result {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response(),
         Err(msg) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response()
@@ -1738,13 +1776,16 @@ async fn api_wire_gemini(
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response(),
     };
     let restart_app = req.restart_app.unwrap_or(cfg.restart_codex_on_switch);
-    match wire_gemini_cli(
-        &cfg,
-        req.provider_id.as_deref(),
-        req.model.as_deref(),
-        restart_app,
-        &available_models,
-    ) {
+    let result = app_settings::apply("gemini", || {
+        wire_gemini_cli(
+            &cfg,
+            req.provider_id.as_deref(),
+            req.model.as_deref(),
+            restart_app,
+            &available_models,
+        )
+    });
+    match result {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response(),
         Err(msg) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response()
@@ -1763,13 +1804,16 @@ async fn api_wire_deepseek(
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response(),
     };
     let restart_app = req.restart_app.unwrap_or(cfg.restart_codex_on_switch);
-    match wire_deepseek_harness(
-        &cfg,
-        req.provider_id.as_deref(),
-        req.model.as_deref(),
-        restart_app,
-        &available_models,
-    ) {
+    let result = app_settings::apply("deepseek", || {
+        wire_deepseek_harness(
+            &cfg,
+            req.provider_id.as_deref(),
+            req.model.as_deref(),
+            restart_app,
+            &available_models,
+        )
+    });
+    match result {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response(),
         Err(msg) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response()
@@ -1799,13 +1843,16 @@ async fn api_wire_extra_harness(
                 .into_response();
         }
     };
-    match harnesses::wire_extra_harness(
-        &kind,
-        &cfg,
-        req.provider_id.as_deref(),
-        req.model.as_deref(),
-        &available_models,
-    ) {
+    let result = app_settings::apply(&kind, || {
+        harnesses::wire_extra_harness(
+            &kind,
+            &cfg,
+            req.provider_id.as_deref(),
+            req.model.as_deref(),
+            &available_models,
+        )
+    });
+    match result {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))).into_response(),
         Err(msg) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "message": msg }))).into_response()
@@ -2206,6 +2253,7 @@ async fn main() {
         .route("/_ui", get(serve_dashboard))
         .route("/_ui/fx.css", get(serve_fx_css))
         .route("/_ui/fx.js", get(serve_fx_js))
+        .route("/_ui/presets.json", get(presets::list))
         .route("/_ui/brands.svg", get(serve_brand_icons))
         .route("/_ui/exa", get(serve_exa))
         .route("/_ui/exa.css", get(serve_exa_css))
@@ -2242,6 +2290,7 @@ async fn main() {
         .route("/_api/usage/reset", post(api_usage_reset))
         .route("/_api/usage-analytics", get(api_usage_analytics))
         .route("/_api/usage-sync", post(api_usage_sync))
+        .route("/_api/usage-prices", post(api_set_price))
         .route("/_api/provider", post(api_save_provider))
         .route(
             "/_api/provider/:pid",
@@ -2261,6 +2310,10 @@ async fn main() {
         .route("/_api/env-conflicts", get(api_env_conflicts))
         .route("/_api/env-conflicts/clear", post(api_clear_env_conflicts))
         .route("/_api/autostart", post(api_autostart))
+        .route("/_api/app-settings", get(app_settings::list))
+        .route("/_api/app-settings/:app/models", post(app_settings::set_models))
+        .route("/_api/app-settings/:app/undo", post(app_settings::undo))
+        .route("/_api/app-settings/:app/remove", post(app_settings::remove))
         .route("/_api/wire/codex", post(api_wire_codex))
         .route("/_api/wire/codex/restore", post(api_wire_codex_restore))
         .route("/_api/wire/opencode", post(api_wire_opencode))

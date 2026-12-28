@@ -418,6 +418,13 @@ pub fn passthrough_path(path: &str, e: &crate::config::ProviderEntry) -> bool {
 /// A request in another format is translated into Responses, which is what
 /// the proxy works in, and its answer is translated back. Anything else goes
 /// straight through.
+/// Claude Code asks for `/v1/models?limit=1000`; Codex sends its version instead.
+fn is_claude_model_request(path: &str, query: &str, headers: &HeaderMap) -> bool {
+    path.trim_start_matches("v1/") == "models"
+        && (headers.contains_key("anthropic-version")
+            || (query.contains("limit=") && !query.contains("client_version=")))
+}
+
 pub async fn serve(
     state: Arc<AppState>,
     explicit_pid: Option<String>,
@@ -447,6 +454,26 @@ pub async fn serve(
     let incoming = inbound(&path, &method, Some(&query));
     let count =
         method == Method::POST && (is_messages_count(&path) || gemini::is_count_tokens(&path));
+    // Claude's apps can't show Exo's own model IDs, so they send a stand-in.
+    if method == Method::POST {
+        let sent = serde_json::from_slice::<ModelOnly>(&body).ok().and_then(|v| v.model);
+        match sent.as_deref().map(crate::proxy::combined_model_id) {
+            Some(Ok(Some(id))) if sent.as_deref() != Some(id.as_str()) => {
+                body = crate::proxy::rewrite_request_model(&body, &id);
+            }
+            Some(Err(())) => {
+                let message = crate::aggregation::unavailable(sent.as_deref().unwrap_or_default());
+                return error_response(incoming.as_ref().unwrap_or(&Inbound::Messages), 400, message);
+            }
+            _ => {}
+        }
+    }
+    if method == Method::GET && is_claude_model_request(&path, &query, &headers) {
+        let ids = crate::app_settings::models("claude");
+        if !ids.is_empty() {
+            return axum::Json(crate::aggregation::claude_model_list(&cfg, &ids)).into_response();
+        }
+    }
     if !is_google_list && incoming.is_none() && !count {
         return crate::live::forward(state, explicit_pid, subpath, method, uri, headers, body)
             .await;

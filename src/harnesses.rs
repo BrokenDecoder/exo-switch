@@ -2,6 +2,7 @@ use crate::config::{
     atomic_write_file, base_local_url, home_dir, local_port, resolve_active_provider, trace_line,
     ProxyConfig,
 };
+use crate::aggregation::{connection_name, label as model_label, write_limit};
 use crate::wiring::{filter_harness_models, resolve_target_model};
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -396,6 +397,7 @@ pub fn wire_extra_harness(
     let Some((pid, entry, display_name)) = resolve_active_provider(cfg, target_pid) else {
         return Err("Add a provider with an API key first.".to_string());
     };
+    let display_name = connection_name(display_name, available_models);
     let harness_models = filter_harness_models(kind, entry, available_models, requested_model);
     let target_model = harness_models
         .first()
@@ -514,7 +516,7 @@ fn wire_grok(
         toml_quote(primary_model)
     ));
     let safe_name = format!("{} (Exo)", display_name);
-    for m in models.iter().take(40) {
+    for m in models.iter().take(write_limit(models, 40)) {
         out.push_str(&format!(
             "\n[model.{}]\nmodel = {}\nbase_url = {}\nname = {}\napi_key = \"exo-local-key\"\napi_backend = \"responses\"\ncontext_window = 500000\n",
             toml_quote(m),
@@ -541,7 +543,7 @@ fn wire_openclaw(local_url: &str, primary_model: &str, models: &[String]) -> Res
         let provs = ensure_obj(models_obj, "providers");
         let model_entries: Vec<Value> = models
             .iter()
-            .map(|m| json!({ "id": m, "name": m }))
+            .map(|m| json!({ "id": m, "name": model_label(m) }))
             .collect();
         provs.insert(
             "exoproxy".to_string(),
@@ -628,7 +630,7 @@ fn wire_hermes(local_url: &str, primary_model: &str, models: &[String]) -> Resul
         "  - name: exoproxy\n    base_url: {}\n    api_key: \"exo-local-key\"\n    api_mode: chat_completions\n    models:",
         yaml_quote(local_url)
     );
-    for m in models.iter().take(60) {
+    for m in models.iter().take(write_limit(models, 60)) {
         exo_item.push_str(&format!("\n      - {}", yaml_quote(m)));
     }
 
@@ -684,7 +686,7 @@ fn wire_pi(
         let provs = ensure_obj(&mut models_root, "providers");
         let model_entries: Vec<Value> = models
             .iter()
-            .map(|m| json!({ "id": m, "name": m }))
+            .map(|m| json!({ "id": m, "name": model_label(m) }))
             .collect();
         provs.insert(
             "exoproxy".to_string(),
@@ -715,9 +717,10 @@ fn wire_omp(local_url: &str, primary_model: &str, models: &[String]) -> Result<(
         "  exoproxy:\n    baseUrl: {}\n    apiKey: \"exo-local-key\"\n    api: openai-completions\n    models:",
         yaml_quote(local_url)
     );
-    for m in models.iter().take(60) {
+    for m in models.iter().take(write_limit(models, 60)) {
         let q = yaml_quote(m);
-        exo_block.push_str(&format!("\n      - id: {}\n        name: {}", q, q));
+        let name = yaml_quote(&model_label(m));
+        exo_block.push_str(&format!("\n      - id: {}\n        name: {}", q, name));
     }
     let updated_models = upsert_yaml_map_child(&existing_models, "providers", "exoproxy", &exo_block);
     atomic_write_file(&models_path, updated_models.as_bytes())
@@ -760,7 +763,7 @@ fn wire_mcode(
         yaml_quote(&format!("{} (Exo)", display_name)),
         yaml_quote(local_url)
     );
-    for m in models.iter().take(60) {
+    for m in models.iter().take(write_limit(models, 60)) {
         exo_block.push_str(&format!("\n      {}:\n        enabled: true", yaml_quote(m)));
     }
     let with_provider =
@@ -800,7 +803,7 @@ fn wire_kimi(local_url: &str, primary_model: &str, models: &[String]) -> Result<
         "\n\n[providers.exoproxy]\ntype = \"openai\"\nbase_url = {}\napi_key = \"exo-local-key\"\n",
         toml_quote(local_url)
     ));
-    for m in models.iter().take(40) {
+    for m in models.iter().take(write_limit(models, 40)) {
         let key = format!("exoproxy/{}", m);
         out.push_str(&format!(
             "\n[models.{}]\nprovider = \"exoproxy\"\nmodel = {}\nmax_context_size = 200000\n",
@@ -916,7 +919,7 @@ fn wire_buddy_dir(
     for m in models {
         arr.push(json!({
             "id": format!("{}{}", id_prefix, m),
-            "name": format!("{} (Exo)", m),
+            "name": format!("{} (Exo)", model_label(m)),
             "vendor": display_name,
             "url": chat_url,
             "apiKey": "exo-local-key",
