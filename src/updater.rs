@@ -1131,6 +1131,9 @@ fn swap_script(
                del /F /Q \"%MARKER%\" \"%TARGET%.new\" \"%STAGED%\" >NUL 2>&1\r\n\
              )\r\n"
         ),
+        // Both files are first copied into the install folder, then swapped by
+        // renaming, and swapped back if either can't be. The temp folder may be on
+        // another drive, where moving straight over the old file can leave half of it.
         WindowsUpdateKind::ZipBundle => {
             let reopen_ui = if headless {
                 "if \"%UI_WAS_UP%\"==\"1\" if exist \"%DIR%\\exo-switch-ui.exe\" start \"\" \"%DIR%\\exo-switch-ui.exe\"\r\n"
@@ -1154,20 +1157,35 @@ fn swap_script(
                  :copyzip\r\n\
                  for /R \"%EXTDIR%\" %%F in (exo-switch.exe) do if exist \"%%~fF\" set \"NEW_EXE=%%~fF\"\r\n\
                  for /R \"%EXTDIR%\" %%F in (exo-switch-ui.exe) do if exist \"%%~fF\" set \"NEW_UI=%%~fF\"\r\n\
-                 if defined NEW_EXE (\r\n\
-                   for /L %%r in (1,1,10) do (\r\n\
-                     move /Y \"%NEW_EXE%\" \"%TARGET%\" >NUL 2>&1 && goto swapped_exe\r\n\
-                     ping -n 2 -w 300 127.0.0.1 >NUL\r\n\
-                   )\r\n\
+                 set \"UI=%DIR%\\exo-switch-ui.exe\"\r\n\
+                 if not defined NEW_EXE goto finish\r\n\
+                 copy /Y \"%NEW_EXE%\" \"%TARGET%.incoming\" >NUL 2>&1 || goto finish\r\n\
+                 if defined NEW_UI copy /Y \"%NEW_UI%\" \"%UI%.incoming\" >NUL 2>&1\r\n\
+                 if defined NEW_UI if errorlevel 1 goto finish\r\n\
+                 for /L %%r in (1,1,10) do (\r\n\
+                 move /Y \"%TARGET%\" \"%TARGET%.old\" >NUL 2>&1 && goto kept_exe\r\n\
+                 ping -n 2 -w 300 127.0.0.1 >NUL\r\n\
                  )\r\n\
-                 :swapped_exe\r\n\
-                 if defined NEW_UI (\r\n\
-                   for /L %%r in (1,1,10) do (\r\n\
-                     move /Y \"%NEW_UI%\" \"%DIR%\\exo-switch-ui.exe\" >NUL 2>&1 && goto swapped_ui\r\n\
-                     ping -n 2 -w 300 127.0.0.1 >NUL\r\n\
-                   )\r\n\
+                 goto finish\r\n\
+                 :kept_exe\r\n\
+                 if not defined NEW_UI goto place\r\n\
+                 if not exist \"%UI%\" goto place\r\n\
+                 for /L %%r in (1,1,10) do (\r\n\
+                 move /Y \"%UI%\" \"%UI%.old\" >NUL 2>&1 && goto place\r\n\
+                 ping -n 2 -w 300 127.0.0.1 >NUL\r\n\
                  )\r\n\
-                 :swapped_ui\r\n\
+                 goto undo\r\n\
+                 :place\r\n\
+                 move /Y \"%TARGET%.incoming\" \"%TARGET%\" >NUL 2>&1 || goto undo\r\n\
+                 if not defined NEW_UI goto finish\r\n\
+                 move /Y \"%UI%.incoming\" \"%UI%\" >NUL 2>&1 && goto finish\r\n\
+                 :undo\r\n\
+                 if exist \"%TARGET%.old\" move /Y \"%TARGET%.old\" \"%TARGET%\" >NUL 2>&1\r\n\
+                 if exist \"%UI%.old\" move /Y \"%UI%.old\" \"%UI%\" >NUL 2>&1\r\n\
+                 :finish\r\n\
+                 del /F /Q \"%TARGET%.incoming\" \"%UI%.incoming\" >NUL 2>&1\r\n\
+                 if exist \"%TARGET%\" del /F /Q \"%TARGET%.old\" >NUL 2>&1\r\n\
+                 if exist \"%UI%\" del /F /Q \"%UI%.old\" >NUL 2>&1\r\n\
                  rmdir /S /Q \"%EXTDIR%\" >NUL 2>&1\r\n\
                  del /F /Q \"%STAGED%\" \"%MARKER%\" \"%TARGET%.new\" >NUL 2>&1\r\n\
                  if exist \"%TARGET%\" start \"\" \"%TARGET%\"{launch_args}\r\n\
@@ -1633,7 +1651,7 @@ mod tests {
         assert!(zip_s.contains("tar.exe -xf \"%STAGED%\""));
         assert!(zip_s.contains("if exist \"%%~fF\" set \"NEW_EXE=%%~fF\""));
         assert!(zip_s.contains("if exist \"%%~fF\" set \"NEW_UI=%%~fF\""));
-        assert!(zip_s.contains("move /Y \"%NEW_UI%\" \"%DIR%\\exo-switch-ui.exe\""));
+        assert!(zip_s.contains("move /Y \"%UI%.incoming\" \"%UI%\""));
         assert!(!zip_s.contains("if \"%UI_WAS_UP%\"==\"1\""));
 
         let zip_headless = swap_script(
@@ -1672,5 +1690,89 @@ mod tests {
             false,
         );
         assert!(!non_headless.contains("nohup \"$DIR/exo-switch-ui\""));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod zip_update_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::process::CommandExt;
+
+    /// The real script on stand-in files. Closing and starting programs is taken
+    /// out, so this can't touch an Exo that is really running.
+    fn harmless(script: &str) -> String {
+        let mut out = script.to_string();
+        for (from, to) in [
+            ("taskkill /F /IM exo-switch-ui.exe", "rem"),
+            ("IMAGENAME eq exo-switch-ui.exe", "IMAGENAME eq no-such-program.exe"),
+            ("start \"\"", "rem"),
+            ("in (1,1,10)", "in (1,1,2)"),
+        ] {
+            assert!(out.contains(from), "{from}");
+            out = out.replace(from, to);
+        }
+        assert!(!out.contains("taskkill") && !out.contains("start "));
+        out
+    }
+
+    /// Updates an install with the old program and window. Returns what is in it after.
+    fn update(locked: Option<&str>, files: &[&str]) -> Vec<(String, String)> {
+        let root = std::env::temp_dir().join(format!("exo-zip-{}", uuid::Uuid::new_v4()));
+        let (dir, new) = (root.join("install (x86) & co"), root.join("new"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        for file in ["exo-switch.exe", "exo-switch-ui.exe"] {
+            fs::write(dir.join(file), "old").unwrap();
+        }
+        for file in files {
+            fs::write(new.join(file), "new").unwrap();
+        }
+        let staged = root.join("update.zip");
+        let mut tar = std::process::Command::new(r"C:\Windows\System32\tar.exe");
+        assert!(tar.arg("-acf").arg(&staged).arg("-C").arg(&new).args(files).status().unwrap().success());
+
+        let held = locked.map(|f| fs::OpenOptions::new().read(true).share_mode(0).open(dir.join(f)).unwrap());
+        let script = swap_script(&dir.join("exo-switch.exe"), &staged, WindowsUpdateKind::ZipBundle, u32::MAX - 1, false);
+        let cmd = root.join("swap.cmd");
+        fs::write(&cmd, harmless(&script)).unwrap();
+        let done = std::process::Command::new("cmd.exe")
+            .raw_arg(format!("/D /C call \"{}\"", cmd.display()))
+            .env("TEMP", &root)
+            .output();
+        done.unwrap();
+        drop(held);
+        let mut left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap())
+            .map(|f| (f.file_name().into_string().unwrap(), fs::read_to_string(f.path()).unwrap()))
+            .collect();
+        left.sort();
+        fs::remove_dir_all(&root).unwrap();
+        left
+    }
+
+    fn install(exe: &str, ui: &str) -> Vec<(String, String)> {
+        vec![("exo-switch-ui.exe".into(), ui.into()), ("exo-switch.exe".into(), exe.into())]
+    }
+
+    #[test]
+    fn an_update_replaces_the_program_and_its_window() {
+        assert_eq!(update(None, &["exo-switch.exe", "exo-switch-ui.exe"]), install("new", "new"));
+        assert_eq!(update(None, &["exo-switch.exe"]), install("new", "old"));
+    }
+
+    #[test]
+    fn an_update_that_cant_finish_changes_nothing() {
+        let both = ["exo-switch.exe", "exo-switch-ui.exe"];
+        assert_eq!(update(Some("exo-switch-ui.exe"), &both), install("old", "old"));
+        assert_eq!(update(Some("exo-switch.exe"), &both), install("old", "old"));
+    }
+
+    #[test]
+    fn new_files_are_copied_next_to_the_old_ones_first() {
+        // Moving straight over the old program from another drive can leave half a file.
+        let script = swap_script(Path::new(r"D:\Exo\exo-switch.exe"), Path::new(r"C:\t\u.zip"), WindowsUpdateKind::ZipBundle, 1, false);
+        assert!(!script.contains("move /Y \"%NEW_EXE%\"") && !script.contains("move /Y \"%NEW_UI%\""));
     }
 }
