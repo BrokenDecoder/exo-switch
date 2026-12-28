@@ -703,7 +703,9 @@ pub fn context_snapshot(state: &AppState) -> Value {
         (
             "opencode",
             "OpenCode",
-            file_route(&opencode_config_path()),
+            fs::read_to_string(opencode_config_path())
+                .ok()
+                .and_then(|text| opencode_route(&text)),
             from_proxy("opencode"),
         ),
         (
@@ -1238,6 +1240,14 @@ fn file_route(path: &Path) -> Option<String> {
     route_in(&fs::read_to_string(path).ok()?)
 }
 
+fn opencode_route(text: &str) -> Option<String> {
+    let data: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let url = data
+        .pointer("/providers/exoproxy/settings/baseURL")
+        .or_else(|| data.pointer("/provider/exoproxy/options/baseURL"))?;
+    route_in(url.as_str()?)
+}
+
 fn codex_route() -> Option<String> {
     let text = fs::read_to_string(codex_config_path()).ok()?;
     let cfg: toml::Value = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
@@ -1253,6 +1263,17 @@ fn codex_route() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_route_prefers_the_v2_exoproxy_endpoint() {
+        let url = |id: &str| format!("http://127.0.0.1:{}/p/{id}/v1", local_port());
+        let mut data = json!({"provider": {"another": {"options": {"baseURL": url("other")}}}});
+        assert_eq!(opencode_route(&data.to_string()), None);
+        data["provider"]["exoproxy"] = json!({"options": {"baseURL": url("legacy")}});
+        assert_eq!(opencode_route(&data.to_string()).as_deref(), Some("legacy"));
+        data["providers"] = json!({"exoproxy": {"settings": {"baseURL": url("current")}}});
+        assert_eq!(opencode_route(&data.to_string()).as_deref(), Some("current"));
+    }
 
     #[test]
     fn codex_uses_last_call_and_its_own_window() {

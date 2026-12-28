@@ -20,6 +20,7 @@ fn round_trip() {
         .args(["--exact", "routing_fixture::round_trip", "--nocapture"])
         .env("EXO_INTEGRATION_CHILD", "1")
         .env("EXO_TEST_PROFILE", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("CODEX_HOME", home.join(".codex"))
         .env("NO_PROXY", "127.0.0.1,localhost,::1")
         .output()
@@ -32,8 +33,77 @@ fn round_trip() {
     );
 }
 
+fn check_opencode_wiring() {
+    let path = config::opencode_config_path();
+    assert!(path.starts_with(std::env::var_os("EXO_TEST_PROFILE").unwrap()));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let cfg = serde_json::from_value(json!({"providers": {
+        "xingchi": {"name":"XingChi", "base_url":"https://example.test/v1", "keys":["fixture"]}
+    }}))
+    .unwrap();
+    let model = "gpt-6.3-astra";
+    let wire = || wire_opencode(&cfg, Some("xingchi"), Some(model), false, &[]);
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+    let old = format!("{}/p/omniai/v1", base_local_url());
+    let new = format!("{}/p/xingchi/v1", base_local_url());
+    let original = json!({
+        "plugins": ["example"],
+        "provider": {"other": {}, "exoproxy": {"options": {"baseURL": old}}},
+        "providers": {"other": {}, "exoproxy": {
+            "settings": {"baseURL": old, "timeout": 10000}, "models": {"stale": {}}
+        }}
+    });
+    std::fs::write(&path, original.to_string()).unwrap();
+    let message = wire().unwrap();
+    let saved = read();
+    let v2 = &saved["providers"]["exoproxy"];
+    assert_eq!(v2["package"], "@opencode/ai/providers/openai-compatible");
+    assert_eq!(v2["name"], "Exo Switch (XingChi)");
+    assert_eq!(v2["settings"]["baseURL"], new);
+    assert_eq!(v2["settings"]["timeout"], 10000);
+    assert_eq!(v2["settings"]["apiKey"], "exo-local-key");
+    assert_eq!(v2["models"], json!({(model): {"name": model}}));
+    assert_eq!(saved["model"], format!("exoproxy/{model}"));
+    assert_eq!(saved["provider"]["exoproxy"]["options"]["baseURL"], new);
+    for key in ["provider", "providers"] {
+        assert_eq!(saved[key]["other"], original[key]["other"]);
+    }
+    assert_eq!(saved["plugins"], original["plugins"]);
+    assert!(message.contains("/reload"));
+    wire().unwrap();
+    assert_eq!(read(), saved);
+
+    for input in [
+        json!({}),
+        json!({"provider": original["provider"]}),
+        json!({"providers": original["providers"]}),
+    ] {
+        std::fs::write(&path, input.to_string()).unwrap();
+        wire().unwrap();
+        let saved = read();
+        assert_eq!(saved["providers"]["exoproxy"]["settings"]["baseURL"], new);
+        if input.get("providers").is_some() {
+            assert!(saved.get("provider").is_none());
+        } else {
+            assert_eq!(saved["provider"]["exoproxy"]["options"]["baseURL"], new);
+        }
+    }
+    for invalid in [
+        "{",
+        "[]",
+        r#"{"providers":[]}"#,
+        r#"{"providers":{"exoproxy":{"settings":false}}}"#,
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(wire().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 async fn exercise() {
     check_migration();
+    check_opencode_wiring();
     let calls = Arc::new(AtomicUsize::new(0));
     let mock = Router::new().fallback({
         let calls = calls.clone();
