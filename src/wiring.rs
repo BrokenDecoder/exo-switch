@@ -1093,6 +1093,115 @@ if (-not $launched) {{
 }
 
 #[cfg(target_os = "linux")]
+fn linux_desktop_uid(status: &str) -> Option<u32> {
+    // /proc/<pid>/status lists real, effective, saved and filesystem UIDs.
+    // Skip processes running with a different effective identity.
+    let line = status.lines().find_map(|line| line.strip_prefix("Uid:"))?;
+    let mut ids = line.split_whitespace();
+    let real = ids.next()?.parse::<u32>().ok()?;
+    let effective = ids.next()?.parse::<u32>().ok()?;
+    (real == effective).then_some(real)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_uid(dir: &Path) -> Option<u32> {
+    linux_desktop_uid(&fs::read_to_string(dir.join("status")).ok()?)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn desktop_restart_checks_process_ownership() {
+    let owner = linux_desktop_uid("Name:\tapp\nUid:\t1000\t1000\t1000\t1000\nGid:\t100\n");
+    assert_eq!(owner, Some(1000));
+    assert_ne!(linux_desktop_uid("Uid: 1001 1001 1001 1001"), owner);
+    for status in [
+        "",
+        "Gid: 1000 1000",
+        "Uid: 1000",
+        "Uid: abc 1000",
+        "Uid: 1000 0 0 0",
+    ] {
+        assert_eq!(linux_desktop_uid(status), None);
+    }
+    assert_eq!(linux_process_uid(Path::new("/proc/no-such-process")), None);
+}
+
+#[cfg(target_os = "linux")]
+fn linux_system_app_dirs(data_dirs: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    let defaults = "/usr/local/share:/usr/share:/var/lib/flatpak/exports/share";
+    let dirs = data_dirs.filter(|s| !s.is_empty()).unwrap_or(defaults.as_ref());
+    std::env::split_paths(dirs)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("applications"))
+        .collect()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn desktop_lookup_uses_defaults_for_empty_xdg_data_dirs() {
+    let defaults = linux_system_app_dirs(None);
+    assert!(defaults.contains(&PathBuf::from("/usr/share/applications")));
+    assert_eq!(linux_system_app_dirs(Some("".as_ref())), defaults);
+    assert_eq!(
+        linux_system_app_dirs(Some("relative::/custom/share".as_ref())),
+        [PathBuf::from("/custom/share/applications")]
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn linux_launch_desktop_entry(launcher: &Path, dirs: &[PathBuf], names: &[String]) -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let filename = entry.file_name();
+            let low = filename.to_string_lossy().to_ascii_lowercase();
+            if !low.ends_with(".desktop") || !names.iter().any(|name| low.contains(name)) {
+                continue;
+            }
+            // gtk-launch exits after dispatch and can reject a stale desktop entry.
+            if Command::new(launcher)
+                .arg(filename)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn desktop_launch_continues_after_rejected_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!("exo-launch-{}", uuid::Uuid::new_v4()));
+    let dirs = [root.join("first"), root.join("second")];
+    for dir in &dirs {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let launcher = root.join("gtk-launch");
+    fs::write(&launcher, "#!/bin/sh\n[ \"$1\" = app-working.desktop ]\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(dirs[0].join("app-stale.desktop"), "").unwrap();
+    fs::write(dirs[1].join("app-working.desktop"), "").unwrap();
+    let names = [String::from("app-")];
+    assert!(!linux_launch_desktop_entry(&launcher, &dirs[..1], &names));
+    assert!(linux_launch_desktop_entry(&launcher, &dirs, &names));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
 fn linux_restart_desktop_app(kind: &str) -> bool {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -1137,6 +1246,12 @@ fn linux_restart_desktop_app(kind: &str) -> bool {
 
     std::thread::spawn(move || {
         let self_pid = std::process::id();
+        let self_uid = linux_process_uid(Path::new("/proc/self"));
+        let owned = |pid: u32| {
+            self_uid.is_some_and(|uid| {
+                linux_process_uid(Path::new(&format!("/proc/{pid}"))) == Some(uid)
+            })
+        };
         let mut pids: Vec<u32> = Vec::new();
         let mut discovered_exe: Option<PathBuf> = None;
         let mut discovered_appimage: Option<PathBuf> = None;
@@ -1150,6 +1265,9 @@ fn linux_restart_desktop_app(kind: &str) -> bool {
                     continue;
                 }
                 let proc_dir = entry.path();
+                if !owned(pid) {
+                    continue;
+                }
                 let comm = fs::read_to_string(proc_dir.join("comm"))
                     .unwrap_or_default()
                     .trim()
@@ -1217,6 +1335,9 @@ fn linux_restart_desktop_app(kind: &str) -> bool {
 
         if !pids.is_empty() {
             for &pid in &pids {
+                if !owned(pid) {
+                    continue;
+                }
                 let _ = Command::new("kill")
                     .args(["-TERM", &pid.to_string()])
                     .stdin(Stdio::null())
@@ -1226,15 +1347,12 @@ fn linux_restart_desktop_app(kind: &str) -> bool {
             }
             for _ in 0..20 {
                 std::thread::sleep(std::time::Duration::from_millis(175));
-                if pids
-                    .iter()
-                    .all(|pid| !Path::new(&format!("/proc/{pid}")).exists())
-                {
+                if !pids.iter().copied().any(owned) {
                     break;
                 }
             }
             for &pid in &pids {
-                if Path::new(&format!("/proc/{pid}")).exists() {
+                if owned(pid) {
                     let _ = Command::new("kill")
                         .args(["-KILL", &pid.to_string()])
                         .stdin(Stdio::null())
@@ -1290,36 +1408,10 @@ fn linux_restart_desktop_app(kind: &str) -> bool {
             data_home.join("applications"),
             home.join(".local/share/flatpak/exports/share/applications"),
         ];
-        if let Ok(xdg_dirs) = std::env::var("XDG_DATA_DIRS") {
-            for d in xdg_dirs.split(':').filter(|s| !s.is_empty()) {
-                app_dirs.push(PathBuf::from(d).join("applications"));
-            }
-        } else {
-            app_dirs.push(PathBuf::from("/usr/local/share/applications"));
-            app_dirs.push(PathBuf::from("/usr/share/applications"));
-            app_dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
-        }
-        for dir in &app_dirs {
-            let Ok(rd) = fs::read_dir(dir) else { continue };
-            for entry in rd.flatten() {
-                let fname = entry.file_name().to_string_lossy().into_owned();
-                let low = fname.to_ascii_lowercase();
-                if low.ends_with(".desktop") && desktops.iter().any(|d| low.contains(d.as_str())) {
-                    if let Ok(mut child) = Command::new("gtk-launch")
-                        .arg(&fname)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .process_group(0)
-                        .spawn()
-                    {
-                        std::thread::spawn(move || {
-                            let _ = child.wait();
-                        });
-                        return;
-                    }
-                }
-            }
+        let data_dirs = std::env::var_os("XDG_DATA_DIRS");
+        app_dirs.extend(linux_system_app_dirs(data_dirs.as_deref()));
+        if linux_launch_desktop_entry(Path::new("gtk-launch"), &app_dirs, &desktops) {
+            return;
         }
         // 4. Fallback binary on PATH
         for bin in fallbacks {
