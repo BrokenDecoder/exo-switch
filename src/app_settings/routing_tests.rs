@@ -39,6 +39,15 @@ async fn provider(
     if key == "key-down" {
         return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
     }
+    let asked = calls.lock().unwrap().iter().filter(|c| c.key == key).count();
+    let wait = match key.as_str() {
+        "key-busy" => Some("20"),
+        "key-once" if asked == 1 => Some("1"),
+        _ => None,
+    };
+    if let Some(wait) = wait {
+        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", wait)], "too many requests").into_response();
+    }
     let text = format!("answer from {key}");
     Json(if path.ends_with("/chat/completions") {
         json!({"id":"c","object":"chat.completion","model":model,"choices":[{"index":0,
@@ -278,5 +287,35 @@ fn a_new_provider_never_replaces_one_with_the_same_name() {
         let edit = json!({"id": "deepseek", "name": "DeepSeek", "base_url": url, "keys": "third"});
         assert_eq!(save(edit).await.status(), 200);
         assert_eq!(exo.state.config_snapshot().providers["deepseek"].keys, ["third"]);
+    }));
+}
+
+#[test]
+fn a_rate_limited_provider_hands_over_instead_of_waiting() {
+    run("a_rate_limited_provider_hands_over_instead_of_waiting", || block_on(async {
+        for (keys, backups, answered_by) in [
+            // A long wait with a backup ready.
+            (vec!["key-busy"], vec!["chat"], "key-chat"),
+            // Another key of the same provider comes first.
+            (vec!["key-busy", "key-main"], vec!["chat"], "key-main"),
+            (vec!["key-busy", "key-busy"], vec!["chat"], "key-chat"),
+            // A short wait isn't worth changing provider for.
+            (vec!["key-once"], vec!["chat"], "key-once"),
+            (vec!["key-once"], vec![], "key-once"),
+        ] {
+            let exo = Exo::start().await;
+            exo.state.update_config(|cfg| {
+                let main = cfg.providers.get_mut("main").unwrap();
+                main.keys = keys.iter().map(|k| k.to_string()).collect();
+                // Stealth mode never changes keys.
+                main.stealth_mode = false;
+                cfg.auto_failover = !backups.is_empty();
+                cfg.failover_queue = backups.iter().map(|b| b.to_string()).collect();
+            });
+            let answer = tokio::time::timeout(std::time::Duration::from_secs(8), exo.ask("responses", "same")).await;
+            let (status, text, calls) = answer.unwrap_or_else(|_| panic!("{keys:?} {backups:?} kept waiting"));
+            assert_eq!(status, 200, "{text}");
+            assert_eq!(calls.last().unwrap().key, answered_by, "{keys:?} {backups:?}");
+        }
     }));
 }

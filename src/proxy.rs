@@ -1893,6 +1893,9 @@ fn parse_duration_hint_secs(raw: &str) -> Option<f64> {
     None
 }
 
+/// With a backup provider ready, a rate limit longer than this isn't waited out.
+const SHORT_WAIT_SECS: f64 = 5.0;
+
 fn parse_429_delay_secs(
     retry_after_ms: &str,
     retry_after: &str,
@@ -2946,6 +2949,7 @@ async fn forward(
         };
         let mut attempt: usize = 0;
         let mut rate_429_hits: u32 = 0;
+        let backup_waiting = cand_idx + 1 < candidates.len();
 
         while attempt <= max_retries {
             let active_keys: &[String] = if pin_key {
@@ -2967,6 +2971,11 @@ async fn forward(
                 .lock()
                 .map(|m| m.cooldown_until - now_secs())
                 .unwrap_or(0.0);
+            if backup_waiting && wait_cd > SHORT_WAIT_SECS {
+                provider_failed = true;
+                last_status = StatusCode::TOO_MANY_REQUESTS;
+                break;
+            }
             if wait_cd > 0.0 {
                 tokio::time::sleep(safe_secs(wait_cd.min(65.0))).await;
             }
@@ -4621,7 +4630,20 @@ async fn forward(
                             .map(|k| k.trim())
                             .filter(|k| !k.is_empty() && !bad_keys.contains(*k))
                             .count();
+                        // Every key had its turn, or the only one needs a long pause.
+                        let tried_all = if active_keys > 1 {
+                            rate_429_hits as usize >= active_keys
+                        } else {
+                            rate_429_hits > 1 || delay > SHORT_WAIT_SECS
+                        };
+                        let hand_over = backup_waiting && !key_busy && tried_all;
+                        if hand_over {
+                            if let Ok(mut m) = slot.meta.lock() {
+                                m.cooldown_until = now_secs() + delay;
+                            }
+                        }
                         if is_failover
+                            || hand_over
                             || rate_429_hits > max_429_hits
                             || req_started.elapsed().as_secs() >= 180
                         {
