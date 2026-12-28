@@ -1,0 +1,28 @@
+{
+  "slug": "oauth-quota",
+  "name": "OAuth Quota Viewer (demo)",
+  "version": "1.0.0",
+  "description": "Sample provider plugin: reads official Codex and Anthropic per-OAuth usage windows for Exo Switch session imports or local auth files.",
+  "author": "Exo Switch contributors",
+  "capabilities": ["actions", "provider.quota"],
+  "actions": [
+    {
+      "id": "quota",
+      "name": "Fetch OAuth quotas",
+      "description": "Queries the official Codex /wham/usage and Anthropic /api/oauth/usage endpoints for imported session OAuth accounts, explicit accounts, or local auth files. Never prints tokens.",
+      "scope": "provider"
+    },
+    {
+      "id": "explain",
+      "name": "Explain quota sources",
+      "description": "Lists endpoints, local auth file locations and input fields without reading tokens or making network requests.",
+      "scope": "app"
+    }
+  ],
+  "commands": {
+    "windows": ["node", "quota.mjs"],
+    "linux": ["node", "quota.mjs"],
+    "macos": ["node", "quota.mjs"]
+  },
+  "timeout_ms": 15000
+}

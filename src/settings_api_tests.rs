@@ -69,6 +69,23 @@ fn importing_changes_only_what_the_file_has() {
 }
 
 #[test]
+fn importing_an_older_file_keeps_cache_plugin_and_privacy_choices() {
+    run("importing_an_older_file_keeps_cache_plugin_and_privacy_choices", || {
+        let state = exo();
+        let c = json!({"c": {"name": "C", "base_url": "https://c.example/v1"}});
+        let new = json!({"providers": c, "plugins": {"enabled": true, "disabled": ["x"]}, "external_cache_enabled": true,
+            "external_cache_ttl_seconds": 1, "external_cache_max_entries": 90000, "decacher_mode": "aggressive",
+            "privacy_policy": {"email": false}});
+        import(&state, new, true);
+        import(&state, json!({"providers": c}), true);
+        let cfg = state.config_snapshot();
+        assert!(cfg.plugins.enabled && cfg.external_cache_enabled && !cfg.privacy_policy.email);
+        assert_eq!((cfg.external_cache_ttl_seconds, cfg.external_cache_max_entries), (30, 5000));
+        assert_eq!((cfg.decacher_mode.as_str(), cfg.plugins.disabled.len()), ("aggressive", 1));
+    });
+}
+
+#[test]
 fn a_file_without_providers_is_refused() {
     run("a_file_without_providers_is_refused", || {
         for file in [json!({}), json!({"name": "some other file"}), json!({"providers": {"x": {"name": "X", "base_url": " "}}}), json!([1])] {

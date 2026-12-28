@@ -376,7 +376,7 @@
   }
   .models-title { font-size: 12px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
   .models-count { font-family: var(--mono); font-size: 11px; color: var(--text-3); font-weight: 400; }
-  .models-tools { display: flex; align-items: center; gap: 5px; }
+  .models-tools { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
   .models-tools input {
     background: var(--bg-input); border: 1px solid var(--line); border-radius: 5.5px;
     color: var(--text); font-size: 11.5px; padding: 4px 8px; width: 165px; outline: none;
@@ -398,6 +398,8 @@
   .mchip.st-warn { border-color: rgba(234, 179, 8, 0.34); }
   .mchip.st-err { border-color: rgba(239, 68, 68, 0.28); }
   .mchip.st-test { border-color: rgba(59, 130, 246, 0.4); }
+  .mnote { width: 13px; height: 13px; flex-shrink: 0; color: var(--brand); }
+  .mnote svg { width: 13px; height: 13px; display: block; }
   .mdot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); flex-shrink: 0; }
   .st-ok .mdot { background: var(--green); }
   .st-warn .mdot { background: var(--amber); }
@@ -875,7 +877,7 @@
       <div class="workspace">
         <aside class="sidebar">
           <div class="side-head">
-            <div class="side-top"><span>Providers</span><button type="button" class="side-btn" id="btnRail" onclick="Look.set('rail', !Look.state.rail)" title="Collapse or expand (Ctrl+B)" aria-label="Collapse or expand provider list"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="3.500" y="4.500" width="17" height="15" rx="3.500"/><path d="M9.500 4.500v15"/></svg></button></div>
+            <div class="side-top"><span>Providers</span><button type="button" class="side-btn" id="btnRail" onclick="Look.set('rail', !Look.state.rail)" title="Collapse or expand (Ctrl+B)" aria-label="Collapse or expand provider list"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.700" aria-hidden="true"><rect x="3.500" y="4.500" width="17" height="15" rx="3.500"/><path d="M9.500 4.500v15"/></svg></button><button type="button" class="side-btn" id="btnSelect" onclick="Batch.toggle()" aria-pressed="false" title="Select providers"></button></div>
             <div class="search-box">
               <input id="txtSearch" type="text" placeholder="Search providers or models..." oninput="renderProviderList()" />
               <span class="kbd">/</span>
@@ -889,6 +891,16 @@
             <div class="side-actions">
               <button class="btn btn-sm" onclick="scanAll()">Scan Catalogs</button>
               <button class="btn btn-sm" id="btnTestAll" onclick="toggleTestAll()">Test All Live</button>
+            </div>
+            <!-- Shown instead of the two buttons above while providers are selected. -->
+            <div class="side-batch" id="sideBatch">
+              <div class="side-batch-top"><span id="batchCount">Nothing ticked</span><button type="button" class="side-batch-done" id="btnBatchDone" onclick="Batch.leave()">Done</button></div>
+              <div class="side-batch-acts">
+                <button type="button" class="btn btn-sm" id="btnBatchAll" onclick="Batch.pickListed()">All listed</button>
+                <button type="button" class="btn btn-sm" id="btnBatchScan" onclick="Batch.scan()">Scan</button>
+                <button type="button" class="btn btn-sm" id="btnBatchTest" onclick="Batch.test()">Test</button>
+                <button type="button" class="btn btn-sm btn-danger" id="btnBatchRemove" onclick="Batch.remove()">Remove</button>
+              </div>
             </div>
           </div>
           <div class="provider-list scroll" id="providerList"></div>
@@ -1007,6 +1019,7 @@
                 Models <span class="models-count" id="modelsCount">(0 listed)</span>
               </div>
               <div class="models-tools">
+                <button class="btn btn-sm" id="btnModelAgents" onclick="editModelAgents()" disabled title="AGENTS.md note shipped ahead of your harness's AGENTS.md for the selected model">Model AGENTS.md</button>
                 <button class="btn btn-sm" id="mflt-all" onclick="setModelFilter('all')">All</button>
                 <button class="btn btn-sm" id="mflt-ok" onclick="setModelFilter('ok')">Live OK</button>
                 <button class="btn btn-sm" id="mflt-fail" onclick="setModelFilter('fail')">Failed</button>
@@ -1332,13 +1345,14 @@
           <div class="sys-row local-tools">
             <div class="sys-info">
               <div class="sys-title">Codex &amp; model tools</div>
-              <div class="sys-desc">Manage local files, session credentials and the models published by this proxy.</div>
+              <div class="sys-desc">Manage local files, session credentials, plugins and the models published by this proxy.</div>
             </div>
             <div class="local-tools">
               <button class="btn btn-sm" onclick="openTool('workspace')">Edit workspace</button>
               <button class="btn btn-sm" onclick="openTool('history')">Align Codex history</button>
               <button class="btn btn-sm" onclick="openTool('auth')">Import auth.json</button>
               <button class="btn btn-sm" onclick="openTool('catalog')">Aggregation</button>
+              <button class="btn btn-sm" onclick="openTool('plugins')">Plugins</button>
             </div>
           </div>
         </div>
@@ -1353,6 +1367,7 @@
           <button type="button" data-go="compaction">Long chats</button>
           <button type="button" data-go="proxy">Requests</button>
           <button type="button" data-go="privacy">Privacy</button>
+          <button type="button" data-go="caching">Caching</button>
           <button type="button" data-go="system">Startup and updates</button>
           <button type="button" data-go="backup">Backup and import</button>
           <div class="set-save">
@@ -1572,23 +1587,24 @@
             <div class="sys-row">
               <div class="sys-info">
                 <div class="sys-title">Privacy Guard</div>
-                <div class="sys-desc">Hide common keys, bearer tokens and email addresses in prompts. Restore exact placeholders in reply text, never in tool arguments.</div>
+                <div class="sys-desc">Mask selected values before forwarding prompts. Restore placeholders in reply text and recognized file edits according to your settings.</div>
               </div>
               <button class="toggle-pill" type="button" role="switch" aria-label="Privacy Guard" aria-checked="false" onclick="toggleBoolSetting('privacy_filter_enabled')">
                 <span class="switch" id="swPrivacy"></span>
                 <span id="lblPrivacy">Off</span>
               </button>
             </div>
-            <div class="sys-row">
-              <div class="sys-info">
-                <div class="sys-title">Decacher</div>
-                <div class="sys-desc">Use a fresh cache key on Responses requests. This can increase costs and quota usage. Providers may still cache prompts.</div>
-              </div>
-              <button class="toggle-pill" type="button" role="switch" aria-label="Decacher" aria-checked="false" onclick="toggleBoolSetting('decacher_enabled')">
-                <span class="switch" id="swDecacher"></span>
-                <span id="lblDecacher">Off</span>
-              </button>
-            </div>
+            <details class="set-more"><summary>Privacy Guard options</summary>
+              <label class="look-row">Keys, tokens and labeled passwords<input type="checkbox" checked data-privacy="credentials" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Email addresses<input type="checkbox" checked data-privacy="email" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">IPv4 and IPv6 addresses<input type="checkbox" checked data-privacy="ip" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Labeled names<input type="checkbox" checked data-privacy="labeled_names" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Mask matching values in tool arguments sent upstream<input type="checkbox" checked data-privacy="tool_arguments" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Mask matching values in tool results sent upstream<input type="checkbox" checked data-privacy="tool_results" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Restore placeholders in reply text<input type="checkbox" checked data-privacy="restore_display" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Restore all decoded tool argument values (includes paths and commands)<input type="checkbox" data-privacy="restore_tool_arguments" onchange="savePrivacyPolicy()"></label>
+              <label class="look-row">Restore completed file-write and edit text fields<input type="checkbox" checked data-privacy="restore_file_content" onchange="savePrivacyPolicy()"></label>
+            </details>
             <div class="sys-row">
               <div class="sys-info">
                 <div class="sys-title">Runaway reasoning guard</div>
@@ -1596,6 +1612,57 @@
               </div>
               <span class="tag">Always on</span>
             </div>
+          </div>
+          <div class="panel" data-part="caching">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Caching</h3>
+              </div>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Decacher</div>
+                <div class="sys-desc">Opt in to fresh prompt-cache affinity. This can increase costs and quota usage; pick a strategy below and override it per provider.</div>
+              </div>
+              <button class="toggle-pill" type="button" role="switch" aria-label="Decacher" aria-checked="false" onclick="toggleBoolSetting('decacher_enabled')">
+                <span class="switch" id="swDecacher"></span>
+                <span id="lblDecacher">Off</span>
+              </button>
+            </div>
+            <div class="field" style="padding:0 18px 10px">
+              <label for="setDecacherMode">Decacher strategy</label>
+              <select id="setDecacherMode" class="limit-select">
+                <option value="prompt_cache_key">Prompt cache key (Responses)</option>
+                <option value="session_affinity">Session affinity rotation (headers + IDs)</option>
+                <option value="prompt_nonce">Prompt nonce (strongest, disables prompt cache)</option>
+                <option value="aggressive">Aggressive (key + affinity + nonce)</option>
+              </select>
+              <small>Use session affinity or a prompt nonce when an upstream ignores a fresh <code>prompt_cache_key</code>.</small>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">External Cache</div>
+                <div class="sys-desc">Opt-in exact-response cache on disk for repeated requests. Privacy Guard and active Decacher modes bypass it. Keep the directory private.</div>
+              </div>
+              <button class="toggle-pill" type="button" role="switch" aria-label="External Cache" aria-checked="false" onclick="toggleBoolSetting('external_cache_enabled')">
+                <span class="switch" id="swExternalCache"></span>
+                <span id="lblExternalCache">Off</span>
+              </button>
+            </div>
+            <details class="set-more">
+              <summary>External Cache options</summary>
+              <div class="field"><label for="setCacheDir">Cache directory (blank = ~/ExoProxy/external-cache)</label><input id="setCacheDir" placeholder="external-cache" maxlength="1024" /></div>
+              <div class="settings-grid">
+                <div class="field"><label for="setCacheTtl">TTL in seconds</label><input id="setCacheTtl" type="number" min="30" max="604800" /></div>
+                <div class="field"><label for="setCacheMax">Max cached responses</label><input id="setCacheMax" type="number" min="1" max="5000" /></div>
+              </div>
+              <div class="tool-bar">
+                <button type="button" class="btn btn-sm" onclick="refreshCacheStatus()">Refresh status</button>
+                <button type="button" class="btn btn-sm" onclick="clearExternalCache()">Clear cache</button>
+              </div>
+              <div id="cacheStatus" style="font-size:12px;color:var(--text-2);padding:0 18px 10px"></div>
+              <p style="font-size:11.5px;color:var(--text-3);padding:0 18px 12px;line-height:1.45">Exact matches only, up to 8 MiB per response. This is separate from provider-side prompt caching and can store prompts/responses on disk; keep the cache directory private.</p>
+            </details>
           </div>
           <div class="panel" data-part="system">
             <div class="panel-head">
@@ -1761,13 +1828,42 @@
     <p>Only the selected file or MCP section is edited. Existing files are backed up beside the original.</p>
     <div class="tool-bar">
       <div class="field">
-        <label for="workKind">Codex file</label>
+        <label for="workKind">Harness file</label>
         <select id="workKind" onchange="changeDocument()">
           <option value="agents">AGENTS.md</option>
           <option value="override">AGENTS.override.md</option>
           <option value="mcp">MCP servers · config.toml</option>
           <option value="skill">Codex skill · SKILL.md</option>
           <option value="shared_skill">Shared skill · SKILL.md</option>
+          <optgroup label="Claude Code">
+            <option value="claude_instructions">CLAUDE.md</option>
+            <option value="claude_skill">Skill · SKILL.md</option>
+            <option value="claude_mcp">MCP servers · JSON</option>
+          </optgroup>
+          <optgroup label="Gemini CLI">
+            <option value="gemini_instructions">GEMINI.md</option>
+            <option value="gemini_skill">Skill · SKILL.md</option>
+            <option value="gemini_mcp">MCP servers · JSON</option>
+          </optgroup>
+          <optgroup label="OpenCode">
+            <option value="open_code_instructions">AGENTS.md</option>
+            <option value="open_code_skill">Skill · SKILL.md</option>
+            <option value="open_code_mcp">MCP servers · JSON</option>
+          </optgroup>
+          <optgroup label="OpenClaw default workspace"><option value="open_claw_instructions">AGENTS.md</option><option value="open_claw_skill">Skill · SKILL.md</option></optgroup>
+          <optgroup label="Hermes"><option value="hermes_skill">Skill · SKILL.md</option></optgroup>
+          <optgroup label="Pi">
+            <option value="pi_instructions">AGENTS.md</option>
+            <option value="pi_skill">Skill · SKILL.md</option>
+          </optgroup>
+          <optgroup label="Oh My Pi">
+            <option value="omp_instructions">AGENTS.md</option>
+            <option value="omp_skill">Skill · SKILL.md</option>
+          </optgroup>
+          <optgroup label="Copilot CLI"><option value="copilot_mcp">MCP servers · JSON</option>
+            <option value="copilot_instructions">copilot-instructions.md</option>
+            <option value="copilot_skill">Skill · SKILL.md</option>
+          </optgroup>
         </select>
       </div>
       <div id="skillField" class="field" hidden>
@@ -1782,15 +1878,21 @@
       <textarea id="workText" autocomplete="off" spellcheck="false" disabled oninput="checkDocument()"></textarea>
     </div>
     <p id="workHelp"></p>
+    <details><summary>Resolve plugins from a local marketplace</summary>
+      <label class="field" for="marketFolder">Claude Code or Codex marketplace checkout</label>
+      <input id="marketFolder" type="file" webkitdirectory multiple onchange="resolveMarketplace(this)">
+      <output id="marketResults" aria-live="polite" style="white-space:pre-wrap"></output>
+    </details>
   </section>
   <section id="tool-history" class="modal-body" hidden>
     <p>Quit Codex before aligning CLI, desktop and archived chats to <code>custom</code>. The installed codex-threadripper CLI backs up each database and journals rollout changes. Recently active or unsafe rollouts may be skipped.</p>
     <pre id="historyReport"></pre>
   </section>
   <section id="tool-auth" class="modal-body" hidden>
-    <p>Select one or more OpenAI/Codex JSON files or enter credentials below. Only access tokens, account IDs and API keys are sent to this local proxy. They stay in memory until restart or provider removal.</p>
+    <p>Select OpenAI/Codex auth.json or Claude Code credentials JSON files or enter credentials below. Only access tokens, account IDs and API keys are sent to this local proxy. They stay in memory until restart or provider removal.</p>
     <div class="field"><label for="authFiles">Authentication files</label><input type="file" id="authFiles" accept=".json,application/json" multiple /></div>
     <div class="tool-bar">
+      <div class="field"><label for="authService">Pasted token service</label><select id="authService"><option value="codex">Codex</option><option value="anthropic">Anthropic</option></select></div>
       <div class="field"><label for="accessToken">Access token</label><input id="accessToken" type="password" autocomplete="off" /></div>
       <div class="field"><label for="accountId">ChatGPT account ID (optional)</label><input id="accountId" autocomplete="off" /></div>
     </div>
@@ -1800,7 +1902,19 @@
     </div>
     <label class="look-row" for="authRotate">Allow rotation between imported accounts<input type="checkbox" id="authRotate"></label>
     <p>Off pins the first credential. On allows the session provider to select other imported credentials.</p>
-    <p>Codex OAuth uses streaming Responses at chatgpt.com. API keys use api.openai.com. No browser sign-in or token refresh. Reimport expired tokens.</p>
+    <p>Anthropic tokens use Messages at api.anthropic.com. Codex OAuth uses streaming Responses at chatgpt.com. API keys use api.openai.com. No browser sign-in or token refresh. Reimport expired tokens.</p>
+  </section>
+  <section id="tool-plugins" class="modal-body" hidden>
+    <p>Local plugins live in <code id="pluginDir">~/ExoProxy/plugins</code>. The master switch is off by default; installed plugins are listed here and only run when enabled.</p>
+    <label class="look-row" for="pluginsEnabled">Enable local plugins<input type="checkbox" id="pluginsEnabled" onchange="setPluginsEnabled(this.checked)"></label>
+    <div class="tool-bar">
+      <button type="button" class="btn" onclick="toolTask(loadPlugins)">Reload catalog</button>
+      <button type="button" class="btn" onclick="copyText(pluginCatalogDir || byId('pluginDir').textContent)">Copy folder path</button>
+    </div>
+    <div id="pluginList" class="tool-list"></div>
+    <div class="field"><label for="pluginActionInput">Optional action input (JSON)</label><textarea id="pluginActionInput" rows="2" spellcheck="false" placeholder='{"provider":"relay"}'></textarea></div>
+    <pre id="pluginResult" style="white-space:pre-wrap;min-height:20px;font-size:11.5px"></pre>
+    <p style="font-size:11.5px;color:var(--text-3);line-height:1.45">Route rules run in the request path and are deterministic. Actions are explicit commands for harness/app integrations. See <code>docs/PLUGINS.md</code> and the sample under <code>plugins/demo-router-telemetry</code>.</p>
   </section>
   <section id="tool-catalog" class="modal-body" hidden>
     <p id="catalogAppHint" hidden>Pick models from any of your providers. Each one always goes to the provider shown with it. To add or remove a whole provider, choose it below, then use Select visible or Clear visible.</p>
@@ -1863,7 +1977,20 @@
           <input type="checkbox" id="fStealth" style="width:auto;margin:0;accent-color:var(--accent)" />
           <span>Stealth Protection · strict routing</span>
         </label>
+        <label class="look-row">Pin the first configured key in Stealth mode<input id="fStealthPin" type="checkbox"></label>
+        <label class="look-row">Skip activation probes in Stealth mode<input id="fStealthProbes" type="checkbox"></label>
         <div style="font-size:11.5px;opacity:.75;margin-top:4px;line-height:1.4">On by default. In Auto mode, keep the incoming protocol; pin the first key, limit retries and skip synthetic activation probes. Selecting an explicit protocol opts into that adapter. Stealth does not redact prompts; enable Privacy Guard separately.</div>
+      </div>
+      <div class="field">
+        <label for="fDecacherMode">Decacher Override</label>
+        <select id="fDecacherMode">
+          <option value="">Inherit Global Setting</option>
+          <option value="off">Off (Disable for This Provider)</option>
+          <option value="prompt_cache_key">Prompt cache key (Responses)</option>
+          <option value="session_affinity">Session affinity rotation</option>
+          <option value="prompt_nonce">Prompt nonce</option>
+          <option value="aggressive">Aggressive (all)</option>
+        </select>
       </div>
       <div class="field">
         <label for="fSessionFilter">Silent Compaction Override</label>
@@ -1877,6 +2004,7 @@
       </div>
       <div class="field"><label>Mirror Base URLs (optional, one per line for Speedtest)</label><textarea id="fMirrors" rows="2" placeholder="https://mirror1.example.com/v1&#10;https://mirror2.example.com/v1"></textarea></div>
       <div class="field"><label for="fUserAgent">Upstream User-Agent (optional)</label><input id="fUserAgent" maxlength="256" placeholder="Leave blank for the normal client header" /><small>Use a value supported by your provider. This does not upgrade the harness or add protocol capabilities.</small></div>
+      <div class="field"><label>Provider AGENTS.md (shipped before your harness's AGENTS.md)</label><textarea id="fAgentsMd" rows="6" placeholder="# This relay&#10;- Stops at 100 turns a session: wrap up by turn 90.&#10;- Drops images over 1 MB: describe them in text instead of attaching them."></textarea></div>
       <div class="field"><label>Extra Headers (one per line as Header: Value)</label><textarea id="fHeaders" rows="3" placeholder="X-ExosAI-Client: codex"></textarea></div>
     </div>
     <div class="modal-foot">
@@ -1904,6 +2032,24 @@
 </div>
 
 <!-- No character art until the appearance choice and completion are saved together. -->
+<!-- Model AGENTS.md Modal -->
+<div class="overlay overlay-center" id="modelAgentsBg" onclick="if(event.target===this)closeModelAgents()">
+ <div class="modal" style="max-width:620px;height:auto;max-height:82vh">
+ <div class="modal-head">
+ <h3 id="modelAgentsTitle">Model AGENTS.md</h3>
+ <button class="btn btn-sm btn-ghost" onclick="closeModelAgents()">Close</button>
+ </div>
+ <div class="modal-body">
+ <div class="field"><textarea id="modelAgentsText" rows="12" placeholder="# This model&#10;- Keeps forgetting the changelog: check it before declaring a task done."></textarea></div>
+ <div style="font-size:11.5px;color:var(--text-3);line-height:1.5">Shipped before your harness's AGENTS.md on every request this model serves. Use it for what the harness cannot know: a mistake it keeps repeating, or a response shape it should copy from another model. Leave it blank to remove the note.</div>
+ </div>
+ <div class="modal-foot">
+ <button class="btn btn-ghost" onclick="saveModelAgents(true)">Remove Note</button>
+ <button class="btn btn-primary" onclick="saveModelAgents(false)">Save Note</button>
+ </div>
+ </div>
+</div>
+
 <dialog class="guide-shell" id="guideBg" aria-labelledby="guideTitle" aria-describedby="guideSub">
   <div class="guide-modal">
     <header class="guide-hero">
@@ -1934,9 +2080,14 @@
         </div>
         <p>Imports providers, keys, mirrors and failover order into Exo Switch. The source is not modified. Prompts, skills and MCP servers are not migrated.</p>
         <output id="guideCcResult" aria-live="polite"></output>
+        <div class="tool-bar" style="margin-top:10px">
+          <button type="button" class="btn" onclick="byId('guideRouter').click()">Import 9Router / OmniRoute JSON</button>
+          <input type="file" id="guideRouter" accept=".json,application/json" hidden onchange="importRouterFile(this)">
+        </div>
+        <p>Preview custom OpenAI and Anthropic nodes and their active API keys. Built-in accounts, OAuth, combos and usage history stay in the source router.</p>
       </section>
       <section id="guideAccounts" hidden>
-        <p>Choose OpenAI/Codex authentication files or enter access tokens and account IDs. Credentials stay in memory and must be imported again after restart. No browser login or token refresh.</p>
+        <p>Choose Codex or Claude Code authentication files or enter access tokens and account IDs. Credentials stay in memory and must be imported again after restart. No browser login or token refresh.</p>
         <button type="button" class="btn" id="guideAuth" onclick="openTool('auth')">Set up session accounts</button>
         <output id="guideAuthResult" aria-live="polite"></output>
       </section>
@@ -2011,7 +2162,11 @@ let S = {
     cooldown_seconds: 60, turn_limit_max: 0, turn_limit_keep_recent: 20, max_retries: 10,
     session_filter_mode: 'auto', session_rotate_after: 0, session_compact_fallback: true,
     auto_failover: true, strict_model_failover: true, failover_queue: [],
-    circuit_failure_threshold: 3, circuit_cooldown_seconds: 90, privacy_filter_enabled: false, decacher_enabled: false, blocked_models: [], hide_mascot: false, update_repo: ''
+    circuit_failure_threshold: 3, circuit_cooldown_seconds: 90, privacy_filter_enabled: false,
+    decacher_enabled: false, decacher_mode: 'prompt_cache_key', blocked_models: [], hide_mascot: false,
+    plugins_enabled: false, plugins_disabled: [], external_cache_enabled: false,
+    external_cache_dir: '', external_cache_ttl_seconds: 3600, external_cache_max_entries: 200,
+    update_repo: ''
   },
   breakers: [], providers: [], model_usage: [], activity: [], trace: [],
   total_requests: 0, total_actual_calls: 0, in_progress: 0, failed_requests: 0,
@@ -2106,6 +2261,7 @@ function switchView(name) {
   if (name === 'tokens') fetchUsageAnalytics(false);
   if (name === 'changelog') Changelog.load();
   if (name === 'apps') { Context.refresh(); AppSettings.refresh(); }
+  if (name === 'settings') refreshCacheStatus();
   if (name === 'dubias') Dubias.open();
   if (name === 'chats') Chats.open();
   if (name === 'tools') Tools.open();
@@ -2233,12 +2389,22 @@ function renderProviderList() {
   }
   BranchedMenu.render(list, shown, selectedPid, p => {
     const b = getEffectiveBadge(p);
+    // While providers are being selected, a tick takes the status dot's place.
+    const mark = `<span class="pmark" style="--c:${esc(p.accent)}">${esc(p.name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2))}${
+      Batch.on ? `<i class="ptick" aria-hidden="true">${icon('check', 10)}</i>` : `<i class="pdot ${b.dot}"></i>`
+    }</span>`;
+    const tag = `<span class="tag ${b.cls}">${p.is_codex_active ? 'Codex' : b.state === 'nokey' ? '' : esc(b.label)}</span>`;
+    if (Batch.on) {
+      const picked = Batch.has(p.id);
+      return `<div class="prow${picked ? ' picked' : ''}" role="checkbox" aria-checked="${picked}" tabindex="-1" data-pid="${esc(p.id)}" title="${esc(p.name)}">${mark}<span class="prow-name">${esc(p.name)}</span>${tag}</div>`;
+    }
     return `<div class="prow" role="button" tabindex="-1" data-pid="${esc(p.id)}" title="${esc(p.name)}: ${esc(computeProviderFooter(p))}">
-      <span class="pmark" style="--c:${esc(p.accent)}">${esc(p.name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2))}<i class="pdot ${b.dot}"></i></span><span class="prow-name">${esc(p.name)}</span>
-      <span class="tag ${b.cls}">${p.is_codex_active ? 'Codex' : b.state === 'nokey' ? '' : esc(b.label)}</span>
+      ${mark}<span class="prow-name">${esc(p.name)}</span>
+      ${tag}
       <button class="prow-del" data-del-pid="${esc(p.id)}" data-del-name="${esc(p.name)}" title="Remove ${esc(p.name)}" aria-label="Remove ${esc(p.name)}">&times;</button>
     </div>`;
   });
+  if (Batch.on) Batch.sync();
 }
 
 function patchProviderRow() {
@@ -2250,6 +2416,7 @@ function patchModelsInPlace(p) {
   const pr = p.probe || {};
   const models = pr.models || [];
   const resMap = pr.model_results || {};
+  const noted = new Set((p.agents_md_models || []).map(m => m.toLowerCase()));
   const q = (document.getElementById('txtModelFilter').value || '').trim();
   const sig = `${p.id}|${models.length}|${models[0] || ''}|${models[models.length - 1] || ''}`;
   if (modelFilter !== 'all' || q || sig !== renderedModelsSig) { renderModels(); return; }
@@ -2277,6 +2444,8 @@ function patchModelsInPlace(p) {
       if (!tagEl) { tagEl = document.createElement('span'); tagEl.className = 'mtag'; chip.appendChild(tagEl); }
       if (tagEl.textContent !== tag) tagEl.textContent = tag;
     } else if (tagEl) tagEl.remove();
+    // A note is the one thing that can change while the catalog stays the same.
+    if (noted.has(m.toLowerCase()) !== !!chip.querySelector('.mnote')) { renderModels(); return; }
   }
 }
 
@@ -2291,6 +2460,8 @@ document.getElementById('providerList').addEventListener('click', (e) => {
   if (head) { BranchedMenu.toggle(head); return; }
   const row = e.target.closest('.prow');
   if (!row) return;
+  // A click ticks a provider while several are being selected.
+  if (Batch.on) { Batch.flip(row.dataset.pid || ''); return; }
   const nextPid = row.dataset.pid || '';
   if (nextPid === selectedPid) return;
   selectedPid = nextPid;
@@ -2309,6 +2480,7 @@ document.getElementById('modelsGrid').addEventListener('click', (e) => {
     el.setAttribute('aria-selected', el.dataset?.model === selectedModel);
   }
   document.getElementById('btnTestModel').disabled = !selectedModel;
+  document.getElementById('btnModelAgents').disabled = !selectedModel;
   renderInspector(true);
 });
 
@@ -2392,6 +2564,7 @@ function renderInspector(inPlaceModels = false) {
   if (inPlaceModels) patchModelsInPlace(p); else renderModels();
 }
 
+const MODEL_NOTE_ICON = '<i class="mnote" title="Has an AGENTS.md note" aria-label="Has an AGENTS.md note"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.75h5.5L13 5.25v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z"/><path d="M9.5 1.75v3.5H13M5.5 8.5h5M5.5 11h3"/></svg></i>';
 function renderModels() {
   const p = S.providers.find(x => x.id === selectedPid);
   const grid = document.getElementById('modelsGrid');
@@ -2399,6 +2572,7 @@ function renderModels() {
   const pr = p.probe || {};
   const models = pr.models || [];
   const resMap = pr.model_results || {};
+  const noted = new Set((p.agents_md_models || []).map(m => m.toLowerCase()));
   const q = (document.getElementById('txtModelFilter').value || '').trim().toLowerCase();
 
   const okCount = Object.values(resMap).filter(r => r.state === 'ok').length;
@@ -2426,6 +2600,7 @@ function renderModels() {
       : (pr.state === 'scanning' ? 'Fetching /v1/models catalog...' : 'No models listed yet. Click Refresh or Scan Catalogs.');
     grid.innerHTML = `<div style="color:var(--text-3);font-size:12px;padding:6px">${esc(msg)}</div>`;
     document.getElementById('btnTestModel').disabled = true;
+    document.getElementById('btnModelAgents').disabled = true;
     return;
   }
   renderedModelsSig = `${p.id}|${models.length}|${models[0] || ''}|${models[models.length - 1] || ''}`;
@@ -2454,6 +2629,7 @@ function renderModels() {
       <div class="mchip ${stCls} ${isSel ? 'selected' : ''}" role="option" aria-selected="${isSel}" tabindex="0" title="${esc(m)}" data-model="${esc(m)}">
         <span class="mico">${brandIcon(modelFamily(m).id, 17)}<i class="mdot"></i></span>
         <span>${esc(m)}</span>
+        ${noted.has(m.toLowerCase()) ? MODEL_NOTE_ICON : ''}
         ${tag ? `<span class="mtag">${esc(tag)}</span>` : ''}
       </div>` };
   });
@@ -2462,6 +2638,7 @@ function renderModels() {
   grid.innerHTML = order.filter(f => byFam.get(f.id).length).map(f =>
     (order.length > 1 && family === 'all' ? `<h4 class="mgroup">${f.name}</h4>` : '') + byFam.get(f.id).join('')
   ).join('') || '<div class="mnone">No models match.</div>';
+  document.getElementById('btnModelAgents').disabled = !hasSel;
   document.getElementById('btnTestModel').disabled = !hasSel || !p.key_count || p.session_only;
 }
 
@@ -2543,7 +2720,114 @@ function applyMascotSetting() {
   }
 }
 
+async function savePrivacyPolicy() {
+  const values = Object.fromEntries([...document.querySelectorAll('[data-privacy]')].map(e => [e.dataset.privacy, e.checked]));
+  try { await toolRequest('settings', {privacy_policy:values}); }
+  catch (e) { toast(e.message); }
+  await fetchState();
+}
+
+let pluginCatalogDir = '';
+async function refreshCacheStatus() {
+  const el = byId('cacheStatus');
+  if (!el) return;
+  try {
+    const r = await fetch('/_api/cache/status', {headers:{'X-Exo-Editor':'1'}, cache:'no-store'});
+    const d = await r.json();
+    if (!d.ok) return;
+    el.textContent = `${d.entries || 0} entries · ${((d.bytes || 0) / 1048576).toFixed(2)} MiB · ${d.hits || 0} hits · ${d.misses || 0} misses · ${d.writes || 0} writes`;
+  } catch { el.textContent = 'Cache status unavailable.'; }
+}
+async function clearExternalCache() {
+  if (!confirm('Clear the external response cache? This does not change provider prompt caches.')) return;
+  try {
+    const d = await toolRequest('cache/clear', {});
+    toast(`Cleared ${d.removed || 0} cache file(s)`);
+    await refreshCacheStatus();
+  } catch (e) { toast(e.message || 'Could not clear cache'); }
+}
+async function setPluginsEnabled(enabled) {
+  try {
+    await toolRequest('settings', {plugins_enabled: enabled});
+    await loadPlugins();
+    await fetchState();
+  } catch (e) { toast(e.message || 'Could not update plugins'); }
+}
+async function setPluginEnabled(slug, enabled) {
+  try {
+    await toolRequest('plugins/toggle', {slug, enabled});
+    await loadPlugins();
+  } catch (e) { toast(e.message || 'Could not update plugin'); }
+}
+async function loadPlugins() {
+  const d = await toolRequest('plugins');
+  pluginCatalogDir = d.dir || '';
+  const dir = byId('pluginDir');
+  if (dir) dir.textContent = pluginCatalogDir || '~/ExoProxy/plugins';
+  const master = byId('pluginsEnabled');
+  if (master) master.checked = !!d.enabled;
+  const list = byId('pluginList');
+  if (!list) return;
+  list.replaceChildren();
+  for (const p of (d.plugins || [])) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.cssText = 'padding:12px;margin-bottom:8px';
+    const head = document.createElement('label');
+    head.className = 'look-row';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !p.disabled;
+    box.disabled = !d.enabled;
+    box.onchange = () => setPluginEnabled(p.slug, box.checked);
+    const title = document.createElement('strong');
+    title.textContent = p.name + (p.version ? ' ' + p.version : '') + ' · ' + p.slug;
+    head.append(box, title);
+    card.append(head);
+    const desc = document.createElement('div');
+    desc.style.cssText = 'font-size:12px;color:var(--text-2);margin:4px 0';
+    desc.textContent = p.description || 'No description.';
+    card.append(desc);
+    const caps = document.createElement('div');
+    caps.className = 'tag t-muted';
+    caps.textContent = (p.capabilities || []).join(' · ') || 'no capabilities';
+    card.append(caps);
+    for (const action of (p.actions || [])) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm';
+      button.style.margin = '8px 6px 0 0';
+      button.disabled = !d.enabled || p.disabled || !p.has_command;
+      button.textContent = action.name + (action.scope ? ' (' + action.scope + ')' : '');
+      button.onclick = () => runPluginAction(p.slug, action.id);
+      card.append(button);
+    }
+    list.append(card);
+  }
+  for (const error of (d.errors || [])) {
+    const row = document.createElement('div');
+    row.className = 'problem';
+    row.style.cssText = 'padding:8px 0;font-size:12px';
+    row.textContent = error.slug + ': ' + error.message;
+    list.append(row);
+  }
+  if (!list.children.length) list.textContent = 'No plugins found. Copy a plugin folder into the directory above, then reload.';
+  toolStatus(`${(d.plugins || []).length} plugin(s) loaded${d.enabled ? '' : ' · enable local plugins to run them'}`);
+}
+async function runPluginAction(slug, action) {
+  let input = {};
+  const raw = byId('pluginActionInput')?.value.trim() || '';
+  if (raw) {
+    try { input = JSON.parse(raw); }
+    catch { toast('Action input must be valid JSON'); return; }
+  }
+  try {
+    const result = await toolRequest('plugins/action', {slug, action, input});
+    byId('pluginResult').textContent = JSON.stringify(result, null, 2);
+  } catch (e) { byId('pluginResult').textContent = e.message || 'Plugin action failed.'; }
+}
 function renderSettings() {
+  for (const e of document.querySelectorAll('[data-privacy]')) e.checked = S.settings?.privacy_policy?.[e.dataset.privacy] ?? (e.dataset.privacy !== 'restore_tool_arguments');
   if (S.local_url) applyMascotSetting();
   const st = S.settings || {};
   const setVal = (id, v) => { const el = document.getElementById(id); if (el && !SettingsPage.changed.has(id) && document.activeElement !== el) el.value = v ?? ''; };
@@ -2554,6 +2838,10 @@ function renderSettings() {
   setVal('setTurnKeep', st.turn_limit_keep_recent);
   setVal('setSfMode', st.session_filter_mode || 'auto');
   setVal('setSessionRotate', st.session_rotate_after ?? 0);
+  setVal('setDecacherMode', st.decacher_mode || 'prompt_cache_key');
+  setVal('setCacheDir', st.external_cache_dir || '');
+  setVal('setCacheTtl', st.external_cache_ttl_seconds ?? 3600);
+  setVal('setCacheMax', st.external_cache_max_entries ?? 200);
   setVal('setBreakerThreshold', st.circuit_failure_threshold);
   setVal('setBreakerCooldown', st.circuit_cooldown_seconds);
 
@@ -2582,7 +2870,7 @@ function renderSettings() {
   document.getElementById('lblAutoFailover').textContent = st.auto_failover ? 'Enabled' : 'Off';
   document.getElementById('swStrictModel').classList.toggle('on', !!st.strict_model_failover);
   document.getElementById('lblStrictModel').textContent = st.strict_model_failover ? 'Strict' : 'Relaxed';
-  for (const [suffix, key] of [['Privacy', 'privacy_filter'], ['Decacher', 'decacher']]) {
+  for (const [suffix, key] of [['Privacy', 'privacy_filter'], ['Decacher', 'decacher'], ['ExternalCache', 'external_cache']]) {
     const active = !!st[key + '_enabled'];
     const control = document.getElementById('sw' + suffix);
     control.classList.toggle('on', active);
@@ -2667,6 +2955,7 @@ async function fetchState() {
     shownSettingsNotice = S.settings_notice;
     toast(S.settings_notice, 15000);
   }
+  if (document.body.dataset.tab === 'settings') refreshCacheStatus();
   if (!S.onboarding_seen && !guideShownOnBoot) {
     guideShownOnBoot = true;
     openGuide(0);
@@ -2990,6 +3279,10 @@ async function saveSettings() {
     turn_limit_keep_recent: Number(document.getElementById('setTurnKeep').value) || 0,
     session_filter_mode: document.getElementById('setSfMode')?.value || 'auto',
     session_rotate_after: Number(document.getElementById('setSessionRotate')?.value) || 0,
+    decacher_mode: document.getElementById('setDecacherMode')?.value || 'prompt_cache_key',
+    external_cache_dir: document.getElementById('setCacheDir')?.value.trim() || '',
+    external_cache_ttl_seconds: Number(document.getElementById('setCacheTtl')?.value) || 3600,
+    external_cache_max_entries: Number(document.getElementById('setCacheMax')?.value) || 200,
     circuit_failure_threshold: Number(document.getElementById('setBreakerThreshold').value) || 3,
     circuit_cooldown_seconds: Number(document.getElementById('setBreakerCooldown').value) || 90,
   };
@@ -3011,6 +3304,7 @@ async function toggleBoolSetting(key) {
     strict_model_failover: next ? 'Strict Model Lock ON (no silent downgrades)' : 'Strict Model Lock relaxed',
     privacy_filter_enabled: next ? 'Privacy Guard enabled' : 'Privacy Guard off',
     decacher_enabled: next ? 'Decacher enabled' : 'Decacher off',
+    external_cache_enabled: next ? 'External Cache enabled' : 'External Cache off',
     model_upgrader_enabled: next ? 'Smart Model Upgrader enabled' : 'Smart Model Upgrader paused',
     session_compact_fallback: next ? 'Auto-Compact Escalation enabled' : 'Auto-Compact Escalation off',
   };
@@ -3020,10 +3314,11 @@ async function toggleBoolSetting(key) {
 const toolEl = id => document.getElementById(id);
 const toolDialog = toolEl('toolDialog');
 const toolLabels = {
-  workspace: ['Codex workspace', 'Save changes'],
+  workspace: ['Harness workspace', 'Save changes'],
   history: ['Align Codex history', 'Align to custom'],
   auth: ['Import session credentials', 'Import for this session'],
-  catalog: ['Model aggregation', 'Save selection']
+  catalog: ['Model aggregation', 'Save selection'],
+  plugins: ['Plugins', 'Close']
 };
 let activeTool, openedFile, catalogRows, catalogSelection;
 /* The app whose models are being picked, or null for the shared /v1/models list. */
@@ -3079,8 +3374,19 @@ function openTool(kind, app = null) {
   toolEl('toolSave').disabled = false;
   toolStatus('');
   toolDialog.showModal();
-  if (kind === 'workspace') return changeDocument();
+  if (kind === 'workspace') {
+    toolRequest('workspace/manifest', {}).then(({detected}) => {
+      if (activeTool !== 'workspace' || !Array.isArray(detected)) return;
+      const select = toolEl('workKind');
+      for (const row of detected) {
+        const value = row.harness + ':' + row.kind;
+        if (![...select.options].some(opt => opt.value === value)) select.add(new Option(row.harness + ' · ' + row.name, value));
+      }
+    }).catch(() => {});
+    return changeDocument();
+  }
   if (kind === 'catalog') return loadCatalog();
+  if (kind === 'plugins') return toolTask(loadPlugins);
   if (kind === 'history') {
     toolEl('historyReport').textContent = '';
     return toolTask(() => historyAction('status'));
@@ -3100,6 +3406,40 @@ function closeTool() {
 }
 toolDialog.addEventListener('cancel', e => { e.preventDefault(); closeTool(); });
 
+async function resolveMarketplace(input) {
+  const output = byId('marketResults');
+  const files = new Map([...input.files].map(file => [file.webkitRelativePath.split('/').slice(1).join('/'), file]));
+  input.value = '';
+  const read = async file => {
+    if (file.size > 1024 * 1024) throw Error('Manifest exceeds 1 MiB.');
+    return JSON.parse(await file.text());
+  };
+  const lines = [];
+  try {
+    for (const [catalog, manifest] of [
+      ['.claude-plugin/marketplace.json', '.claude-plugin/plugin.json'],
+      ['.agents/plugins/marketplace.json', '.codex-plugin/plugin.json']
+    ]) {
+      if (!files.has(catalog)) continue;
+      const data = await read(files.get(catalog));
+      if (!Array.isArray(data.plugins)) throw Error('Invalid marketplace plugin list.');
+      for (const plugin of data.plugins) {
+        const source = typeof plugin.source === 'string' ? plugin.source : plugin.source?.source === 'local' ? plugin.source.path : null;
+        const name = plugin.name || 'Unnamed plugin';
+        if (typeof source !== 'string' || !source.startsWith('./') || source.split('/').includes('..')) {
+          lines.push(name + ' — external source'); continue;
+        }
+        const path = [source.slice(2).replace(/\/$/, ''), manifest].filter(Boolean).join('/');
+        const file = files.get(path);
+        if (!file) { lines.push(name + ' — no plugin manifest at ' + path); continue; }
+        const info = await read(file);
+        lines.push((info.name || name) + (info.version ? ' ' + info.version : '') + ' — ' + path);
+      }
+    }
+    output.textContent = lines.join('\n') || 'No plugins found. Choose the root of the marketplace checkout.';
+  } catch (err) { output.textContent = err.message || 'Could not read marketplace.'; }
+}
+
 function checkDocument() {
   const skill = !toolEl('skillField').hidden;
   const name = skill ? toolEl('skillName').value.trim() : undefined;
@@ -3107,6 +3447,11 @@ function checkDocument() {
   toolEl('workLoad').disabled = skill && !name;
   toolEl('workText').disabled = !ready;
   toolEl('toolSave').disabled = !ready || toolEl('workText').value === openedFile.initial;
+}
+
+function workspaceRequest(selection, name) {
+  const [harness, kind] = selection.split(':');
+  return kind ? {harness, kind, name} : {kind:selection, name};
 }
 
 function changeDocument() {
@@ -3122,10 +3467,10 @@ function changeDocument() {
   const skill = kind.endsWith('skill');
   toolEl('skillField').hidden = !skill;
   toolEl('workHelp').textContent = skill ? 'Include name and description in YAML front matter.'
-    : kind === 'mcp' ? 'Use [mcp_servers.name] with command or url. Clearing the section removes all MCP servers.' : '';
+    : kind.endsWith('_mcp') ? 'Edit the JSON object of server definitions. Other settings are preserved.' : kind === 'mcp' ? 'Use [mcp_servers.name] with command or url. Clearing the section removes all MCP servers.' : '';
   if (!skill) return loadDocument();
   return toolTask(async () => {
-    const {skills} = await toolRequest('workspace', {kind});
+    const {skills} = await toolRequest('workspace', workspaceRequest(kind));
     for (const name of skills) toolEl('skillNames').append(new Option(name, name));
     toolStatus('Select an existing skill or enter a new name, then open it.');
   });
@@ -3136,7 +3481,7 @@ function loadDocument(save = false) {
   const kind = toolEl('workKind').value;
   const name = kind.endsWith('skill') ? toolEl('skillName').value.trim() : undefined;
   const text = toolEl('workText');
-  const request = {kind, name};
+  const request = workspaceRequest(kind, name);
   if (save) {
     if (!openedFile || openedFile.kind !== kind || openedFile.name !== name) return;
     request.original = openedFile.original;
@@ -3169,6 +3514,10 @@ async function importSessionAuth() {
     let data;
     try { data = JSON.parse(await file.text()); }
     catch { throw Error('Invalid authentication JSON. Nothing imported.'); }
+    if (typeof data?.claudeAiOauth?.accessToken === 'string') {
+      files.push({claudeAiOauth:{accessToken:data.claudeAiOauth.accessToken}});
+      continue;
+    }
     const tokens = data?.tokens ?? data;
     const {access_token, account_id} = tokens ?? {};
     const api_key = data?.OPENAI_API_KEY ?? data?.api_key;
@@ -3177,7 +3526,8 @@ async function importSessionAuth() {
   }
   const access_token = toolEl('accessToken').value.trim();
   const api_key = toolEl('openaiKey').value.trim();
-  if (access_token || api_key) files.push({access_token, account_id:toolEl('accountId').value.trim(), api_key});
+  if (access_token && byId('authService').value === 'anthropic') files.push({claudeAiOauth:{accessToken:access_token}, api_key});
+  else if (access_token || api_key) files.push({access_token, account_id:toolEl('accountId').value.trim(), api_key});
   if (!files.length) throw Error('Choose a JSON file or enter a credential.');
   const d = await toolRequest('import/oauth', {files, model:toolEl('authModel').value.trim(), rotate_accounts:byId('authRotate').checked});
   for (const id of ['authFiles','accessToken','accountId','openaiKey']) toolEl(id).value = '';
@@ -3251,6 +3601,7 @@ function selectCatalog(mode) {
 function saveTool() {
   if (activeTool === 'workspace') return loadDocument(true);
   if (activeTool === 'auth') return toolTask(importSessionAuth);
+  if (activeTool === 'plugins') return closeTool();
   if (activeTool === 'history') {
     if (confirm('Have you quit Codex? Align all eligible chats to custom now?'))
       return toolTask(() => historyAction('sync'));
@@ -3783,6 +4134,29 @@ async function importCcSwitchJsonFile(input) {
     });
   } finally { input.value = ''; }
 }
+async function importRouterFile(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 32 * 1024 * 1024) throw Error('Choose a JSON export under 32 MiB.');
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data.providerNodes) || !Array.isArray(data.providerConnections))
+      throw Error('Choose a 9Router database JSON export or an OmniRoute legacy JSON export.');
+    const payload = {
+      providerNodes: data.providerNodes.map(({id, name, type, apiType, baseUrl}) => ({id, name, type, apiType, baseUrl})),
+      providerConnections: data.providerConnections.map(({provider, authType, apiKey, isActive}) =>
+        ({provider, authType, isActive, apiKey: authType === 'apikey' && isActive !== false ? apiKey : undefined}))
+    };
+    const preview = await toolRequest('import/router', {payload});
+    const summary = (r) => r.imported + ' new providers, ' + r.keys + ' keys, ' + r.skipped + ' skipped nodes, ' + r.unmatched + ' unmapped accounts.';
+    byId('guideCcResult').textContent = summary(preview);
+    if (!preview.imported || !confirm(summary(preview) + ' Import these providers?')) return;
+    const result = await toolRequest('import/router', {payload, apply:true});
+    byId('guideCcResult').textContent = 'Imported. ' + summary(result);
+    await fetchState();
+  } catch (e) { byId('guideCcResult').textContent = e.message || 'Router import failed.'; }
+  finally { input.value = ''; }
+}
 async function exportCcSwitch(includeKeys) {
   if (includeKeys && !confirm('This CC Switch export file will include your API keys in plain text. Keep it private! Continue?')) return;
   try {
@@ -3800,6 +4174,36 @@ async function exportCcSwitch(includeKeys) {
     toast('CC Switch export failed');
   }
 }
+let editingModelNote;
+async function editModelAgents() {
+  if (!selectedPid || !selectedModel) return;
+  const target = {provider:selectedPid, model:selectedModel};
+  const r = await fetch('/_api/provider/' + encodeURIComponent(target.provider));
+  if (!r.ok || target.provider !== selectedPid || target.model !== selectedModel) return;
+  const d = await r.json();
+  editingModelNote = target;
+  const notes = d.model_agents_md || {};
+  const stored = Object.keys(notes).find(k => k.toLowerCase() === selectedModel.toLowerCase());
+  const p = S.providers.find(x => x.id === selectedPid);
+  document.getElementById('modelAgentsTitle').textContent = `AGENTS.md for ${selectedModel} on ${p?.name || selectedPid}`;
+  document.getElementById('modelAgentsText').value = stored ? notes[stored] : '';
+  document.body.classList.add('modal-open');
+  document.getElementById('modelAgentsBg').classList.add('open');
+  document.getElementById('modelAgentsText').focus();
+}
+async function saveModelAgents(remove) {
+  const text = remove ? '' : document.getElementById('modelAgentsText').value;
+  const r = await fetch(`/_api/provider/${encodeURIComponent(editingModelNote.provider)}/agents-md`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ model: editingModelNote.model, text }) });
+  const d = await r.json();
+  if (!d.ok) { toast(d.message || 'Could not save the note'); return; }
+  closeModelAgents();
+  toast(d.set ? 'Saved. It ships ahead of your harness\'s AGENTS.md.' : 'Note removed');
+  fetchState();
+}
+function closeModelAgents() {
+  document.body.classList.remove('modal-open');
+  document.getElementById('modelAgentsBg').classList.remove('open');
+}
 async function restorePresets() {
   const r = await fetch('/_api/providers/restore-presets', { method: 'POST' });
   const d = await r.json();
@@ -3810,7 +4214,7 @@ async function restorePresets() {
 // Opening or stepping through setup never imports anything.
 const GUIDE_STEPS = [
   ['guideAppearance', 'Make the dashboard yours', 'The mascot stays off until first-launch setup is finished. Colors and effects are saved in this window profile.'],
-  ['guideMigration', 'Bring providers from CC Switch', 'Optional. Import a local database or a JSON configuration, or continue without importing.'],
+  ['guideMigration', 'Import provider settings', 'Optional. Import a local database or a JSON configuration, or continue without importing.'],
   ['guideAccounts', 'Connect session accounts', 'Optional. Return here with the ? button, or add a provider from the dashboard.'],
 ];
 let guideBusy = false;
@@ -3902,10 +4306,12 @@ function openDrawer() {
 
   document.getElementById('drawerTitle').textContent = 'Add Provider';
   KeyList.load([]);
-  ['fId','fName','fSub','fUrl','fEnv','fDefModel','fFallback','fMirrors','fHeaders','fUserAgent'].forEach(id => document.getElementById(id).value = '');
+  ['fId','fName','fSub','fUrl','fEnv','fDefModel','fFallback','fMirrors','fHeaders','fUserAgent','fAgentsMd'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('fProtocol').value = 'auto';
+  byId('fStealthPin').checked = byId('fStealthProbes').checked = true;
   document.getElementById('fStealth').checked = true;
   document.getElementById('fSessionFilter').value = '';
+  document.getElementById('fDecacherMode').value = '';
   drawerAccent = '#E86A33'; renderSwatches();
   document.body.classList.add('modal-open');
   document.getElementById('drawerBg').classList.add('open');
@@ -3927,11 +4333,15 @@ async function editSelected() {
   document.getElementById('fFallback').value = p.fallback_model || '';
   byId('fUserAgent').value = p.user_agent || '';
   document.getElementById('fProtocol').value = p.protocol || 'auto';
+  byId('fStealthPin').checked = p.stealth_pin_key !== false;
+  byId('fStealthProbes').checked = p.stealth_skip_probes !== false;
   document.getElementById('fStealth').checked = p.stealth_mode !== false;
   document.getElementById('fSessionFilter').value = p.session_filter_mode || '';
+  document.getElementById('fDecacherMode').value = p.decacher_mode || '';
   document.getElementById('fMirrors').value = (p.mirror_urls || []).join('\n');
   const hdrs = p.extra_headers || {};
   document.getElementById('fHeaders').value = Object.entries(hdrs).map(([k,v]) => `${k}: ${v}`).join('\n');
+  document.getElementById('fAgentsMd').value = p.agents_md || '';
   drawerAccent = p.accent || '#E86A33'; renderSwatches();
   document.body.classList.add('modal-open');
   document.getElementById('drawerBg').classList.add('open');
@@ -3961,8 +4371,12 @@ async function saveProvider() {
     fallback_model: document.getElementById('fFallback').value.trim(),
     protocol: document.getElementById('fProtocol').value || 'auto',
     user_agent: byId('fUserAgent').value.trim(),
+    stealth_pin_key: byId("fStealthPin").checked,
+    stealth_skip_probes: byId("fStealthProbes").checked,
     stealth_mode: !!document.getElementById('fStealth').checked,
     session_filter_mode: document.getElementById('fSessionFilter').value || '',
+    decacher_mode: document.getElementById('fDecacherMode').value || '',
+    agents_md: byId("fAgentsMd").value,
     mirror_urls: document.getElementById('fMirrors').value,
     extra_headers,
   };
@@ -4092,6 +4506,10 @@ function connectSSE() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (byId('modelAgentsBg').classList.contains('open')) {
+    if (e.key === 'Escape') closeModelAgents();
+    return;
+  }
   if (byId('guideBg')?.open || document.getElementById('toolDialog')?.open) return;
   const inField = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '');
   if (e.key === '/' && !inField) {
@@ -4440,7 +4858,7 @@ const Presets = {
     toolEl('fEnv').value = p.env_key + suffix;
     toolEl('fDefModel').value = p.model;
     toolEl('fProtocol').value = p.protocol;
-    if (local) KeyList.load([LOCAL_KEY]);
+    if (local && !p.own_key) KeyList.load([LOCAL_KEY]);
     else if (toolEl('fKeys').value.trim() === LOCAL_KEY) KeyList.load([]);
     drawerAccent = PRESET_ACCENTS[p.group];
     renderSwatches();
@@ -4450,7 +4868,8 @@ const Presets = {
     link.rel = 'noopener';
     link.textContent = new URL(p.website).host;
     toolEl('presetHint').replaceChildren(
-      local ? 'Start ' + p.name + ' on this PC first, then save. More at ' : 'Paste your API key below, then save. Get one at ', link, '.');
+      p.own_key ? 'Start it on this PC, then paste the key it gave you. More at '
+        : local ? 'Start ' + p.name + ' on this PC first, then save. More at ' : 'Paste your API key below, then save. Get one at ', link, '.');
     toolEl('presetHint').classList.add('show');
   }
 };

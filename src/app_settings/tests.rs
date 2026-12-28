@@ -516,6 +516,42 @@ async fn drive_the_dashboard_api() {
     assert!(!ok && message.contains("Nothing was changed"), "{message}");
 }
 
+/// OpenCode Desktop reads `providers`, the older command line reads `provider`.
+#[test]
+fn both_opencode_layouts_connect_and_go_back() {
+    isolated("tests::both_opencode_layouts_connect_and_go_back", || {
+        let mine = json!({ "package": "x", "name": "Mine" });
+        for (before, sections) in [
+            (json!({ "providers": { "mine": mine }, "model": "mine/a" }), &["providers"][..]),
+            (json!({ "provider": { "mine": mine }, "theme": "dark" }), &["provider", "providers"]),
+            (json!({}), &["provider", "providers"]),
+        ] {
+            fresh_profile();
+            let path = opencode_config_path();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, serde_json::to_string_pretty(&before).unwrap()).unwrap();
+            let read = || serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&path).unwrap()).unwrap();
+            let connect = || {
+                replace("opencode", || {
+                    wiring::wire_opencode(&test_config(), Some("one"), Some("gpt-5"), false, &[])
+                })
+                .unwrap()
+            };
+            connect();
+            let connected = read();
+            for section in ["provider", "providers"] {
+                let here = connected[section].get("exoproxy").is_some();
+                assert_eq!(here, sections.contains(&section), "{section}: {connected}");
+            }
+            undo_last("opencode").unwrap();
+            assert_eq!(read(), before);
+            connect();
+            remove_exo("opencode").unwrap();
+            assert_eq!(read(), before);
+        }
+    });
+}
+
 fn ids(all: &[&str]) -> Vec<String> {
     all.iter().map(|id| id.to_string()).collect()
 }

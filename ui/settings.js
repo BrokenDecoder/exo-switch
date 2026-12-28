@@ -1,7 +1,7 @@
 // The Settings page: its side menu, and which fields still have to be saved.
 const SettingsPage = {
   changed: new Set(),
-  fields: ['setBlockedModels', 'setCooldown', 'setRetries', 'setTurnMax', 'setTurnKeep', 'setSfMode', 'setSessionRotate', 'setBreakerThreshold', 'setBreakerCooldown'],
+  fields: ['setBlockedModels', 'setCooldown', 'setRetries', 'setTurnMax', 'setTurnKeep', 'setSfMode', 'setSessionRotate', 'setBreakerThreshold', 'setBreakerCooldown', 'setDecacherMode', 'setCacheDir', 'setCacheTtl', 'setCacheMax'],
 
   attach() {
     // A field you are changing keeps your value while the page refreshes around it.

@@ -26,12 +26,21 @@ const server = http.createServer(async (req, res) => {
       if (p === '/_api/notices') return json({notices:[]});
       if (p === '/_api/cc-switch/status') return json({ok:true, found:true, readable:true, provider_count:2});
       if (p === '/_api/provider/mock') return json({...state.providers[0], keys:[]});
+      if (p === '/_api/cache/status') return json({ok:true, entries:2, bytes:1048576, hits:3, misses:1, writes:2, ttl_seconds:3600, max_entries:200});
+      if (p === '/_api/plugins') return json({ok:true, enabled:true, dir:'fixture/plugins', errors:[], plugins:[{
+        slug:'demo-router-telemetry', name:'Demo Router', version:'1.0.0', description:'Fixture router plugin',
+        capabilities:['provider.route','provider.observe','actions'], disabled:false, has_command:true,
+        actions:[{id:'report', name:'Report', description:'Fixture report', scope:'app'}]}]});
       if (req.method === 'POST') {
         let raw = ''; for await (const chunk of req) raw += chunk;
         const data = raw ? JSON.parse(raw) : null;
         posts.push({p, data});
         if (p === '/_api/onboarding/seen') { state.onboarding_seen = true; state.settings.hide_mascot = data.hide_mascot; }
+        if (p === '/_api/import/router') return json({ok:true, imported:1, keys:1, skipped:0, unmatched:0});
         if (p === '/_api/settings') Object.assign(state.settings, data);
+        if (p === '/_api/plugins/action') return json({ok:true, message:'Fixture action ran', providers:['mock']});
+        if (p === '/_api/plugins/toggle') return json({ok:true, slug:data.slug, enabled:data.enabled});
+        if (p === '/_api/cache/clear') return json({ok:true, removed:3});
         return json({ok:true, id:'mock', message:'Fixture import complete.'});
       }
       return json({ok:true, services:[], servers:[], releases:[]});
@@ -95,7 +104,7 @@ try {
   }
   async function until(expr) {
     for (let i=0;i<100;i++) { if (await evaluate(expr)) return; await sleep(60); }
-    const diag = await evaluate("JSON.stringify({url:location.href,title:document.title,body:document.body?.innerText.slice(0,100),guide:typeof openGuide,state:typeof S,ready:document.readyState})");
+    const diag = await evaluate("JSON.stringify({url:location.href,title:document.title,body:document.body?.innerText.slice(0,100),toolStatus:document.querySelector('#toolStatus')?.textContent,guide:typeof openGuide,state:typeof S,ready:document.readyState})");
     throw Error('Dashboard did not reach: '+expr+'; '+diag+'; '+problems.join('; '));
   }
   await send('Runtime.enable'); await send('Page.enable'); await send('Page.navigate',{url:state.local_url});
@@ -107,8 +116,26 @@ try {
   await evaluate("byId('guideDb').click()");
   await until("byId('guideCcResult').textContent.includes('complete')");
   assert.deepEqual(posts.find(x=>x.p.endsWith('import-db')).data,{import_usage:false});
+  await evaluate(`(async () => {
+    const data = {providerNodes:[{id:'custom',apiType:'responses',type:'openai-compatible',baseUrl:'https://fixture.invalid/v1'}],
+      providerConnections:[{provider:'custom',authType:'apikey',apiKey:'fixture-key',refreshToken:'excluded'}],apiKeys:[{key:'excluded'}]};
+    const input = byId('guideRouter'), dt = new DataTransfer();
+    dt.items.add(new File([JSON.stringify(data)], 'backup.json'));
+    input.files = dt.files;
+    window.confirm = () => false;
+    await importRouterFile(input);
+    if (!byId('guideCcResult').textContent.includes('1 new providers')) throw Error('Missing preview');
+    const retry = new DataTransfer();
+    retry.items.add(new File([JSON.stringify(data)], 'backup.json'));
+    input.files = retry.files;
+    window.confirm = () => true;
+    await importRouterFile(input);
+  })()`);
+  const imports = posts.filter(x => x.p === '/_api/import/router');
+  assert.deepEqual(imports.map(x => !!x.data.apply), [false,false,true]);
+  assert.ok(imports.every(x => !JSON.stringify(x.data).includes('excluded')));
   await evaluate("byId('guideNext').click();byId('guideAuth').click();byId('toolSave').click()");
-  await until("byId('toolStatus').textContent.includes('Choose a JSON file')");
+  await until("byId('toolStatus').textContent.includes('Choose a JSON file') && !byId('toolSave').disabled");
   assert.equal(posts.filter(x=>x.p.endsWith('import/oauth')).length,0);
   await evaluate("(()=>{const dt=new DataTransfer();dt.items.add(new File([JSON.stringify({tokens:{access_token:'fixture-access',account_id:'fixture',refresh_token:'ignored'}})],'fixture.json'));byId('authFiles').files=dt.files;byId('authRotate').click();byId('toolSave').click()})()");
   await until("byId('toolStatus').textContent.includes('complete')");
@@ -125,8 +152,40 @@ try {
   assert.equal(await evaluate("byId('fProtocol').value"),'gemini');
   await evaluate("byId('fUserAgent').value='fixture-harness/2';saveProvider()");
   assert.equal(posts.find(x=>x.p === '/_api/provider').data.user_agent,'fixture-harness/2');
+  await evaluate("Batch.enter();Batch.pickListed()");
+  assert.deepEqual(await evaluate("Batch.ids()"), ['mock']);
+  await evaluate("(async()=>{Batch.leave();openDrawer();await Presets.open();[...document.querySelectorAll('#presetList button')].find(b=>b.textContent==='Local sub2api').click()})()");
+  assert.equal(await evaluate("byId('fUrl').value"),'http://127.0.0.1:8080/v1');
+  await evaluate("[...document.querySelectorAll('#presetList button')].find(b=>b.textContent==='Local web2api').click()");
+  assert.equal(await evaluate("byId('fUrl').value"),'http://127.0.0.1:8081/v1');
+  assert.equal(await evaluate("byId('fProtocol').value"),'chat_completions');
+  await evaluate(`(async () => {
+    byId('setDecacherMode').value = 'aggressive';
+    byId('setCacheDir').value = 'custom-cache';
+    byId('setCacheTtl').value = '120';
+    byId('setCacheMax').value = '50';
+    await saveSettings();
+    await refreshCacheStatus();
+  })()`);
+  const settingsPost = posts.filter(x => x.p === '/_api/settings').at(-1).data;
+  assert.equal(settingsPost.decacher_mode,'aggressive');
+  assert.equal(settingsPost.external_cache_dir,'custom-cache');
+  assert.equal(settingsPost.external_cache_ttl_seconds,120);
+  assert.equal(settingsPost.external_cache_max_entries,50);
+  assert.ok((await evaluate("byId('cacheStatus').textContent")).includes('2 entries'));
+  await evaluate("window.confirm = () => true; clearExternalCache()");
+  assert.ok(posts.some(x => x.p === '/_api/cache/clear'));
+  await evaluate("openTool('plugins')");
+  await until("byId('pluginList').textContent.includes('Demo Router')");
+  await evaluate("document.querySelector('#pluginList button').click()");
+  await until("byId('pluginResult').textContent.includes('Fixture action ran')");
+  assert.ok(posts.some(x => x.p === '/_api/plugins/action' && x.data.action === 'report'));
+  await evaluate("closeTool();closeDrawer();selectedPid='mock';selectedModel='local-model';editModelAgents()");
+  await until("byId('modelAgentsBg').classList.contains('open')");
+  await evaluate("byId('modelAgentsText').value='test note';saveModelAgents(false)");
+  assert.deepEqual(posts.find(x => x.p.endsWith('/agents-md')).data, {model:'local-model',text:'test note'});
   assert.deepEqual(problems,[]);
-  console.log('PASS: neutral first paint, opt-in CC migration and session import, no refresh tokens, persisted preferences, protocol and UA editing.');
+  console.log('PASS: neutral first paint, opt-in CC migration and session import, no refresh tokens, persisted preferences, protocol and UA editing, decacher/cache settings, provider presets and plugin action.');
 } finally {
   ws?.close(); browser.kill(); await Promise.race([stopped,sleep(2000)]);
   server.closeAllConnections(); server.close();

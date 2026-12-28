@@ -33,6 +33,9 @@ pub mod tests {
         pub env_key: String,
         pub model: String,
         pub website: String,
+        /// A local gateway that gives out its own keys.
+        #[serde(default)]
+        pub own_key: bool,
     }
 
     pub fn all() -> Vec<Preset> {
@@ -57,6 +60,7 @@ pub mod tests {
             assert_eq!(normalize_base_url(&p.base_url), p.base_url, "{}", p.id);
             assert_eq!(p.base_url.starts_with("http://"), local, "{}", p.id);
             assert!(local || p.base_url.starts_with("https://"), "{}", p.id);
+            assert!(local || !p.own_key, "{}: every hosted vendor needs a key anyway", p.id);
             assert!(p.website.starts_with("https://"), "{}", p.id);
             for url in [&p.base_url, &p.website] {
                 let clean = !url.contains(['?', '#', '@', ' ']) && !url.contains("YOUR_");

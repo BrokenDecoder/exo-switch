@@ -38,6 +38,7 @@ const MAX_DELTA_LINE: usize = 64 * 1024;
 struct Current {
     client: &'static str,
     rec: AtomicU64,
+    route: Mutex<Option<(String, String)>>,
 }
 
 tokio::task_local! {
@@ -54,6 +55,16 @@ pub fn current_client() -> String {
 /// Ties the activity record `id` to the request being handled.
 pub fn note_request(id: u64) {
     let _ = CURRENT.try_with(|c| c.rec.store(id, Ordering::Relaxed));
+}
+
+/// Record the provider/model actually selected for this request so plugin
+/// telemetry does not report the default route when a route rule overrode it.
+pub fn note_route(provider: &str, model: &str) {
+    let _ = CURRENT.try_with(|c| {
+        if let Ok(mut route) = c.route.lock() {
+            *route = Some((provider.to_owned(), model.to_owned()));
+        }
+    });
 }
 
 fn classify_client(headers: &HeaderMap) -> &'static str {
@@ -81,6 +92,13 @@ fn classify_client(headers: &HeaderMap) -> &'static str {
     }
 }
 
+fn request_model(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("model").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default()
+}
+
 // ---------------------------------------------------------------------------
 // Forwarding with a live token meter
 // ---------------------------------------------------------------------------
@@ -103,9 +121,15 @@ pub async fn forward(
         return proxy_forward(state, explicit_pid, subpath, method, uri, headers, body).await;
     }
 
+    let cfg_snap = state.config_snapshot();
+    let started = Instant::now();
+    let observe_model = request_model(&body);
+    let observe_provider = explicit_pid
+        .clone()
+        .unwrap_or_else(|| cfg_snap.default_provider.clone());
     // Mask before metering, retries or protocol conversion; restore only on
     // the downstream leg. Never silently forward unparseable guarded input.
-    let mut guard = crate::privacy::Guard::from_config(&state.config_snapshot());
+    let mut guard = crate::privacy::Guard::from_config(&cfg_snap);
     let body = match guard.protect(body) {
         Ok(body) => body,
         Err(message) => {
@@ -127,6 +151,7 @@ pub async fn forward(
     let current = Arc::new(Current {
         client: classify_client(&headers),
         rec: AtomicU64::new(0),
+        route: Mutex::new(None),
     });
     measure_prompt(state.clone(), current.clone(), body.clone());
 
@@ -151,21 +176,47 @@ pub async fn forward(
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|ct| ct.contains("text/event-stream"));
-    if rec == 0 || !streaming {
-        return guard.respond(resp).await;
-    }
-
-    let (parts, inner) = resp.into_parts();
-    let mut meter = Meter::new(state, rec);
-    let stream = inner.into_data_stream().map(move |chunk| {
-        if let Ok(bytes) = &chunk {
-            meter.feed(bytes);
-        }
-        chunk
-    });
-    guard
-        .respond(Response::from_parts(parts, Body::from_stream(stream)))
-        .await
+    let response = if rec == 0 || !streaming {
+        guard.respond(resp).await
+    } else {
+        let (parts, inner) = resp.into_parts();
+        let mut meter = Meter::new(state.clone(), rec);
+        let stream = inner.into_data_stream().map(move |chunk| {
+            if let Ok(bytes) = &chunk {
+                meter.feed(bytes);
+            }
+            chunk
+        });
+        guard
+            .respond(Response::from_parts(parts, Body::from_stream(stream)))
+            .await
+    };
+    let response_status = response.status().as_u16();
+    let response_stream = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("text/event-stream"));
+    let (reported_provider, reported_model) = current
+        .route
+        .lock()
+        .ok()
+        .and_then(|route| route.clone())
+        .unwrap_or((observe_provider, observe_model));
+    crate::plugins::observe(
+        &state,
+        json!({
+            "event": "request",
+            "provider": reported_provider,
+            "model": reported_model,
+            "path": clean_sub,
+            "status": response_status,
+            "stream": response_stream,
+            "cache_hit": response.headers().get("x-exo-cache").is_some_and(|v| v == "HIT"),
+            "duration_ms": started.elapsed().as_millis() as u64
+        }),
+    );
+    response
 }
 
 /// Splits the prompt into parts off the request path, then reports its size.
@@ -610,7 +661,9 @@ pub fn context_snapshot(state: &AppState) -> Value {
         (
             "opencode",
             "OpenCode",
-            file_route(&opencode_config_path()),
+            fs::read_to_string(opencode_config_path())
+                .ok()
+                .and_then(|text| opencode_route(&text)),
             from_proxy("opencode"),
         ),
         (
@@ -1145,6 +1198,14 @@ fn file_route(path: &Path) -> Option<String> {
     route_in(&fs::read_to_string(path).ok()?)
 }
 
+fn opencode_route(text: &str) -> Option<String> {
+    let data: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let url = data
+        .pointer("/providers/exoproxy/settings/baseURL")
+        .or_else(|| data.pointer("/provider/exoproxy/options/baseURL"))?;
+    route_in(url.as_str()?)
+}
+
 fn codex_route() -> Option<String> {
     let text = fs::read_to_string(codex_config_path()).ok()?;
     let cfg: toml::Value = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
@@ -1160,6 +1221,17 @@ fn codex_route() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_route_prefers_the_v2_exoproxy_endpoint() {
+        let url = |id: &str| format!("http://127.0.0.1:{}/p/{id}/v1", local_port());
+        let mut data = json!({"provider": {"another": {"options": {"baseURL": url("other")}}}});
+        assert_eq!(opencode_route(&data.to_string()), None);
+        data["provider"]["exoproxy"] = json!({"options": {"baseURL": url("legacy")}});
+        assert_eq!(opencode_route(&data.to_string()).as_deref(), Some("legacy"));
+        data["providers"] = json!({"exoproxy": {"settings": {"baseURL": url("current")}}});
+        assert_eq!(opencode_route(&data.to_string()).as_deref(), Some("current"));
+    }
 
     #[test]
     fn codex_uses_last_call_and_its_own_window() {

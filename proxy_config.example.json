@@ -14,6 +14,13 @@
   "circuit_failure_threshold": 3,
   "circuit_cooldown_seconds": 90,
   "privacy_filter_enabled": false,
+  "decacher_enabled": false,
+  "decacher_mode": "prompt_cache_key",
+  "plugins": { "enabled": false, "disabled": [] },
+  "external_cache_enabled": false,
+  "external_cache_dir": "",
+  "external_cache_ttl_seconds": 3600,
+  "external_cache_max_entries": 200,
   "update_repo": "your-username/exo-switch",
   "providers": {
     "openai": {
@@ -29,7 +36,8 @@
       "fallback_model": "",
       "extra_headers": {},
       "protocol": "auto",
-      "mirror_urls": []
+      "mirror_urls": [],
+      "decacher_mode": ""
     }
   }
 }

@@ -63,5 +63,7 @@
   {"id": "ollama", "name": "Ollama", "group": "On this PC", "base_url": "http://localhost:11434/v1", "protocol": "responses", "env_key": "EXO_OLLAMA_API_KEY", "model": "", "website": "https://ollama.com"},
   {"id": "lmstudio", "name": "LM Studio", "group": "On this PC", "base_url": "http://localhost:1234/v1", "protocol": "responses", "env_key": "EXO_LMSTUDIO_API_KEY", "model": "", "website": "https://lmstudio.ai"},
   {"id": "llamacpp", "name": "llama.cpp", "group": "On this PC", "base_url": "http://127.0.0.1:9931/v1", "protocol": "responses", "env_key": "EXO_LLAMACPP_API_KEY", "model": "", "website": "https://github.com/ggml-org/llama.cpp"},
-  {"id": "vllm", "name": "vLLM", "group": "On this PC", "base_url": "http://localhost:8000/v1", "protocol": "responses", "env_key": "EXO_VLLM_API_KEY", "model": "", "website": "https://vllm.ai"}
+  {"id": "vllm", "name": "vLLM", "group": "On this PC", "base_url": "http://localhost:8000/v1", "protocol": "responses", "env_key": "EXO_VLLM_API_KEY", "model": "", "website": "https://vllm.ai"},
+  {"id": "sub2api", "name": "Local sub2api", "group": "On this PC", "base_url": "http://127.0.0.1:8080/v1", "protocol": "responses", "env_key": "EXO_SUB2API_API_KEY", "model": "", "website": "https://github.com/Wei-Shaw/sub2api", "own_key": true},
+  {"id": "web2api", "name": "Local web2api", "group": "On this PC", "base_url": "http://127.0.0.1:8081/v1", "protocol": "chat_completions", "env_key": "EXO_WEB2API_API_KEY", "model": "", "website": "https://github.com/Sophomoresty/gemini-web2api"}
 ]

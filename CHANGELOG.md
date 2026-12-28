@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- Connect an app to models from several providers at once, undo changes to its settings step by step, or remove Exo from it.
+- Add a searchable list of provider presets.
+- Add Usage, Chats and Tools pages, and split Wiring & Engine into Apps and Settings.
+- Keep headers, unrelated settings and newer options when importing an older settings file, and say so when settings cannot be saved.
+
+- Synchronize OpenCode V2 and existing legacy routes and preserve malformed configs for manual repair (#12, fixes #10).
+- Limit Linux shutdown and relaunch to the current user, retry rejected launchers and honor XDG defaults (#9, #11).
+- Check model policy before cache hits, skip failed streams and fallback writes, and preserve unrelated files when clearing the cache.
+
+- Restore provider and model instructions and provider multi-select actions from PR #4.
+- Preview custom provider imports from 9Router and OmniRoute and import Claude Code session credentials.
+- Edit additional harness workspaces, resolve local marketplace entries, and configure a local sub2api gateway.
+- Configure redaction categories, tool handling, Stealth key pinning and activation probes.
+- Carry JSON output schemas, tool choices and supported image parts across protocol bridges.
+- Preserve route notes through Silent Compaction and model fallbacks, carry sampling/user metadata across adapters, and cover metadata, user IDs and common editor tool payloads in Privacy Guard.
+- Add local `web2api` alongside the existing `sub2api` provider preset and document their default local ports/protocol choices.
+- Add opt-in local plugins with deterministic regex routes, JSONL provider telemetry, explicit harness/provider/app actions, a `provider.quota` bridge for session OAuth accounts, a native-first harness themer demo (native Codex/OpenCode TUI + Desktop config and an OpenCode Desktop GUI theme plugin, Claude Desktop injection/patch fallback), an OAuth quota viewer demo (Codex/Anthropic usage) and detailed docs.
+- Add an opt-in External Cache for exact repeated responses with TTL/entry limits, streaming capture, Privacy Guard bypass and local status/clear controls.
+- Expand Decacher into prompt-key, session-affinity, prompt-nonce and aggressive modes with per-provider overrides.
+
 ## v2.0.4 | 2026-12-26 | Silent Compaction & Long-Session Reliability
 
 Keeps long Codex coding sessions running past upstream 100-turn limits, encrypted-history errors, and sudden stream drops automatically—without breaking prompt caching or slowing down normal turns.
