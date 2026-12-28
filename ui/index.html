@@ -4428,7 +4428,7 @@ async function importConfigFile(input) {
     const d = await r.json();
     if (!d.ok) { toast(d.message || 'Import failed'); return; }
     toast(`Imported ${d.imported || 0} provider(s)`);
-    fetchState();
+    await fetchState();
   } catch {
     toast('Invalid JSON config file');
   } finally {

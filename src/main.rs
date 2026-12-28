@@ -1252,7 +1252,7 @@ async fn api_export(
 
 #[derive(Deserialize)]
 struct ImportReq {
-    config: ProxyConfig,
+    config: Value,
     #[serde(default = "default_merge_true")]
     merge: bool,
 }
@@ -1265,52 +1265,80 @@ async fn api_import(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ImportReq>,
 ) -> Json<Value> {
-    let imported_count = req.config.providers.len();
+    let refused = |message: String| Json(json!({ "ok": false, "message": message }));
+    let has: std::collections::HashSet<String> = req.config.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let mut file: ProxyConfig = match serde_json::from_value(req.config) {
+        Ok(file) => file,
+        Err(e) => return refused(format!("This isn't an Exo settings file: {e}")),
+    };
+    for entry in file.providers.values_mut() {
+        entry.base_url = normalize_base_url(&entry.base_url);
+    }
+    file.providers.retain(|_, entry| !entry.base_url.is_empty());
+    let imported = file.providers.len();
+    if imported == 0 {
+        return refused("This file has no providers with an address.".to_string());
+    }
     state.update_config(|cfg| {
-        if !req.merge {
-            cfg.providers.clear();
-            cfg.sessions.clear();
-        }
-        for (pid, mut entry) in req.config.providers {
-            entry.base_url = normalize_base_url(&entry.base_url);
-            if entry.base_url.is_empty() {
-                continue;
-            }
-            if is_luna_model(&entry.fallback_model) {
-                entry.fallback_model.clear();
-            }
-            if req.merge && entry.keys.is_empty() {
-                if let Some(existing) = cfg.providers.get(&pid) {
-                    if normalize_base_url(&existing.base_url) == entry.base_url {
-                        entry.keys = existing.keys.clone();
-                    }
-                }
-            }
-            cfg.providers.insert(pid, entry);
-        }
-        cfg.auto_failover = req.config.auto_failover;
-        cfg.strict_model_failover = req.config.strict_model_failover;
-        cfg.circuit_failure_threshold = req.config.circuit_failure_threshold.clamp(1, 20);
-        cfg.circuit_cooldown_seconds = req.config.circuit_cooldown_seconds.clamp(10, 600);
-        cfg.privacy_filter_enabled = req.config.privacy_filter_enabled;
-        cfg.decacher_enabled = req.config.decacher_enabled;
-        cfg.failover_queue = req
-            .config
-            .failover_queue
-            .into_iter()
-            .filter(|id| cfg.providers.contains_key(id))
-            .collect();
-        if !req.config.default_provider.is_empty()
-            && cfg.providers.contains_key(&req.config.default_provider)
-        {
-            cfg.default_provider = req.config.default_provider;
-        } else if cfg.default_provider.is_empty() {
-            cfg.default_provider = cfg.providers.keys().next().cloned().unwrap_or_default();
-        }
-        cfg.initialized = true;
+        merge_import(cfg, file, &has, req.merge);
         let _ = save_config(cfg);
     });
-    Json(json!({ "ok": true, "imported": imported_count }))
+    Json(json!({ "ok": true, "imported": imported }))
+}
+
+/// Takes over the settings the file `has`, and leaves the rest alone.
+fn merge_import(cfg: &mut ProxyConfig, file: ProxyConfig, has: &std::collections::HashSet<String>, merge: bool) {
+    let before = cfg.providers.clone();
+    if !merge {
+        cfg.providers.clear();
+        cfg.sessions.clear();
+    }
+    for (pid, mut entry) in file.providers {
+        if is_luna_model(&entry.fallback_model) {
+            entry.fallback_model.clear();
+        }
+        // Files made for sharing leave out keys and headers. Yours still belong to
+        // this provider as long as its address is the same.
+        let same = before.get(&pid).filter(|old| normalize_base_url(&old.base_url) == entry.base_url);
+        if let Some(old) = same {
+            if entry.keys.is_empty() {
+                entry.keys = old.keys.clone();
+            }
+            if entry.extra_headers.is_empty() {
+                entry.extra_headers = old.extra_headers.clone();
+            }
+        }
+        cfg.providers.insert(pid, entry);
+    }
+    let has = |name: &str| has.contains(name);
+    if has("auto_failover") {
+        cfg.auto_failover = file.auto_failover;
+    }
+    if has("strict_model_failover") {
+        cfg.strict_model_failover = file.strict_model_failover;
+    }
+    if has("circuit_failure_threshold") {
+        cfg.circuit_failure_threshold = file.circuit_failure_threshold.clamp(1, 20);
+    }
+    if has("circuit_cooldown_seconds") {
+        cfg.circuit_cooldown_seconds = file.circuit_cooldown_seconds.clamp(10, 600);
+    }
+    if has("privacy_filter_enabled") {
+        cfg.privacy_filter_enabled = file.privacy_filter_enabled;
+    }
+    if has("decacher_enabled") {
+        cfg.decacher_enabled = file.decacher_enabled;
+    }
+    if has("failover_queue") {
+        cfg.failover_queue = file.failover_queue;
+    }
+    cfg.failover_queue.retain(|id| cfg.providers.contains_key(id));
+    if cfg.providers.contains_key(&file.default_provider) {
+        cfg.default_provider = file.default_provider;
+    } else if !cfg.providers.contains_key(&cfg.default_provider) {
+        cfg.default_provider = cfg.providers.keys().next().cloned().unwrap_or_default();
+    }
+    cfg.initialized = true;
 }
 
 #[derive(Deserialize, Default)]
@@ -2363,3 +2391,6 @@ async fn main() {
 
     state.flush_usage_stats();
 }
+
+#[cfg(test)]
+mod settings_api_tests;
