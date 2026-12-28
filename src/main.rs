@@ -5,6 +5,7 @@ mod anti_luna;
 mod app_settings;
 mod auth_import;
 mod cc_compat;
+mod chats;
 mod changelog;
 mod config;
 mod dubias;
@@ -24,6 +25,7 @@ mod proxy;
 #[cfg(test)]
 mod routing_fixture;
 mod session_filter;
+mod shared;
 mod threadripper;
 mod tray;
 mod upgrader;
@@ -31,6 +33,8 @@ mod usage_sync;
 mod wire;
 mod workspace;
 mod updater;
+#[cfg(test)]
+mod ui_tests;
 mod wiring;
 
 use crate::anti_luna::is_luna_model;
@@ -82,6 +86,12 @@ const DASHBOARD_FX_JS: &str = include_str!("../ui/fx.js");
 const EXA_HTML: &str = include_str!("../ui/exa.html");
 const EXA_CSS: &str = include_str!("../ui/exa.css");
 const EXA_JS: &str = include_str!("../ui/exa.js");
+const CHATS_JS: &str = include_str!("../ui/chats.js");
+const TOOLS_JS: &str = include_str!("../ui/tools.js");
+const PAGES_CSS: &str = include_str!("../ui/pages.css");
+const USAGE_JS: &str = include_str!("../ui/usage.js");
+const SETTINGS_JS: &str = include_str!("../ui/settings.js");
+const USAGE_CSS: &str = include_str!("../ui/usage.css");
 const DUBIAS_JS: &str = include_str!("../ui/dubias.js");
 const DUBIAS_CSS: &str = include_str!("../ui/dubias.css");
 const BRAND_ICONS: &str = include_str!("../ui/brands.svg");
@@ -176,6 +186,30 @@ async fn serve_exa_pic(Path(name): Path<String>) -> Response {
 
 async fn serve_exa_js() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], EXA_JS)
+}
+
+async fn serve_chats_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], CHATS_JS)
+}
+
+async fn serve_tools_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], TOOLS_JS)
+}
+
+async fn serve_pages_css() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/css; charset=utf-8")], PAGES_CSS)
+}
+
+async fn serve_usage_css() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/css; charset=utf-8")], USAGE_CSS)
+}
+
+async fn serve_usage_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], USAGE_JS)
+}
+
+async fn serve_settings_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SETTINGS_JS)
 }
 
 async fn serve_dubias_css() -> impl IntoResponse {
@@ -776,6 +810,21 @@ async fn api_usage_analytics(
         .await
         .unwrap_or_else(|_| json!({ "ok": false }));
     Json(res)
+}
+
+/// The same choices as the page, as a file for a spreadsheet.
+async fn api_usage_export(State(state): State<Arc<AppState>>, Query(q): Query<UsageQuery>) -> Response {
+    match tokio::task::spawn_blocking(move || state.usage_sync.export_csv(&q)).await {
+        Ok(csv) => (
+            [
+                (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+                (header::CONTENT_DISPOSITION, "attachment; filename=\"exo-usage.csv\""),
+            ],
+            csv,
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn api_usage_sync(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -2296,6 +2345,12 @@ async fn main() {
         .route("/_api/notices/open", post(api_notice_open))
         .route("/_api/notices/say", post(api_notice_say))
         .merge(dubias::routes())
+        .route("/_ui/chats.js", get(serve_chats_js))
+        .route("/_ui/tools.js", get(serve_tools_js))
+        .route("/_ui/pages.css", get(serve_pages_css))
+        .route("/_ui/usage.js", get(serve_usage_js))
+        .route("/_ui/settings.js", get(serve_settings_js))
+        .route("/_ui/usage.css", get(serve_usage_css))
         .route("/_ui/dubias.js", get(serve_dubias_js))
         .route("/_ui/dubias.css", get(serve_dubias_css))
         .route("/_api/locations", get(api_locations))
@@ -2318,6 +2373,7 @@ async fn main() {
         .route("/_api/breakers/reset", post(api_breakers_reset))
         .route("/_api/usage/reset", post(api_usage_reset))
         .route("/_api/usage-analytics", get(api_usage_analytics))
+        .route("/_api/usage-export", get(api_usage_export))
         .route("/_api/usage-sync", post(api_usage_sync))
         .route("/_api/usage-prices", post(api_set_price))
         .route("/_api/provider", post(api_save_provider))
@@ -2363,6 +2419,12 @@ async fn main() {
                 .route("/_api/workspace/manifest", post(workspace::manifest))
                 .route("/_api/import/oauth", post(auth_import::import))
                 .route("/_api/aggregation/catalog", post(aggregation::save))
+                .route("/_api/chats/list", post(chats::list))
+                .route("/_api/chats/read", post(chats::read))
+                .route("/_api/chats/open", post(chats::open))
+                .route("/_api/shared/list", post(shared::list))
+                .route("/_api/shared/skills", post(shared::list_skills))
+                .route("/_api/shared/change", post(shared::change))
                 .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
                 .layer(axum::middleware::from_fn(guard::local_editor)),
         )

@@ -507,7 +507,7 @@ const Relay = {
         <span class="node-text"><b>${esc(p.name)}</b><small></small></span>${AURA}</button>`).join('')
       || '<div class="node-none">Add a provider key to start routing.</div>');
     const apps = setHtml(byId('relayApps'), APPS.map(([id, name]) => `
-      <button type="button" class="node" data-app="${id}" title="Open wiring for ${name}">
+      <button type="button" class="node" data-app="${id}" title="Open ${name} on the Apps page">
         <span class="node-text"><b>${name}</b><small></small></span><span class="node-dial"></span>${AURA}</button>`).join(''));
     if (changed || apps) Relay.draw();
     Relay.paint();
@@ -619,7 +619,7 @@ const Relay = {
     byId('relay').addEventListener('click', (e) => {
       const n = e.target.closest('.node');
       if (!n) return;
-      if (n.dataset.app) { switchView('wiring'); return; }
+      if (n.dataset.app) { switchView('apps'); return; }
       selectedPid = n.dataset.pid;
       selectedModel = '';
       switchView('providers');
@@ -811,7 +811,7 @@ const Changelog = {
         Changelog.pick = (newerRel || d.releases.find((r) => r.installed) || d.releases[0])?.version || '';
       }
       Changelog.render();
-      const why = { offline: 'Could not reach GitHub', rate_limited: 'GitHub is limiting requests, try again later', error: 'GitHub returned an error', not_configured: 'Set an update repository in Wiring & Engine' }[d.status];
+      const why = { offline: 'Could not reach GitHub', rate_limited: 'GitHub is limiting requests, try again later', error: 'GitHub returned an error', not_configured: 'Set an update repository under Settings, Startup and updates' }[d.status];
       setText(byId('clStatus'), why ? `${why}. Showing notes included with this version.` : '');
       if (refresh) checkForUpdates(true);
       else if (newerRel && !window._updInfo?.isNewer) checkForUpdates(false);
@@ -1453,12 +1453,12 @@ function startComponents() {
   AnimatedList.attach(byId('providerList'), '.prow', (el) => el.click());
   AnimatedList.attach(byId('modelsGrid'), '.mchip', (el) => el.click());
   KeyField.attach(byId('quickKeyInput'));
-  Context.attach(byId('view-wiring'));
+  Context.attach(byId('view-apps'));
   Relay.attach();
   Load.attach();
   Ribbon.attach();
   Changelog.attach();
-  setInterval(() => { if (onTab('traffic') || onTab('wiring')) Context.refresh(); }, 15000);
+  setInterval(() => { if (onTab('traffic') || onTab('apps')) Context.refresh(); }, 15000);
   document.addEventListener('click', (e) => {
     document.querySelectorAll('details.menu[open]').forEach((d) => { if (!e.composedPath().includes(d) || e.target.closest('.menu-pop button')) d.open = false; });
   });

@@ -40,11 +40,22 @@ First launch opens **Setup** with artwork suppressed. Choose **Hide mascot and d
 - **Bring providers from CC Switch:** choose the detected SQLite database (opened read-only) or a provider JSON file, including per-app configurations. Provider IDs, selected Codex endpoint, models, supported protocol metadata, keys, mirrors and failover order are used where available. Custom base paths are preserved. Database usage totals are a separate opt-in in Setup. The result counts new, updated, unchanged and skipped entries and those needing credentials. Entries with ambiguous or missing addresses are skipped instead of guessing where to send their keys. This is not a full restore of CC Switch prompts, skills, MCPs, vendor OAuth sessions or opaque metadata.
 - **Connect session accounts:** select OpenAI/Codex `auth.json` files or enter access tokens/account IDs or OpenAI API keys. The app does not search for credential files. It only imports the selected fields, ignores refresh/ID tokens, never opens a browser and does not refresh expired tokens. Credentials stay in memory and can only go to the fixed official endpoints, without redirects. Reimport after restarting or expiry. Codex OAuth uses streaming Responses. The first slot is pinned unless **Allow rotation** is explicitly selected. Importing does not activate an account.
 
+## Chats and shared tools
+
+- **Chats:** search and read old chats from every supported app in one place, then continue one in a terminal or copy its command. Exo only reads the apps' files. Its search index is `chats.db` in Exo's data folder and holds the text of your chats, so treat it like the chats themselves.
+- **Tools:** set up MCP servers, instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) and skills once, then switch them on per app. Exo never replaces an app's own entry with the same name. Changes to servers and instructions can be undone; a removed skill is moved to `removed_skills` in Exo's data folder. Rules that CC Switch keeps in the same files stay where they are.
+
+## Usage, Apps and Settings
+
+- **Usage:** cost, requests, tokens and cache hits for any period, from Exo's own log and the apps' logs. Filter by app, provider, model or status, open a request to see what each part cost, set your own prices, and save what you see as a CSV file. Costs are estimates at list prices.
+- **Apps:** connect an app, choose its models from several providers, undo the last change or take Exo out.
+- **Settings:** backup providers, model upgrades, long chats, request limits, privacy, updates and backups. Release notes open from the tag icon in the footer.
+
 ## Routing and workspace tools
 
 | Control | Behavior |
 | --- | --- |
-| Align Codex history | After wiring Codex, quit its clients and review **Align Codex history** in Wiring & Engine. Exo calls the separately installed [codex-threadripper CLI](https://github.com/Wangnov/codex-threadripper) on PATH with the stable `custom` provider. Its backups are in `backups/` beside each database; its rollout journal covers session metadata. Busy or unsafe files can be skipped: check the report before retrying. No chats are moved by Setup. |
+| Align Codex history | After wiring Codex, quit its clients and review **Align Codex history** on the Apps page. Exo calls the separately installed [codex-threadripper CLI](https://github.com/Wangnov/codex-threadripper) on PATH with the stable `custom` provider. Its backups are in `backups/` beside each database; its rollout journal covers session metadata. Busy or unsafe files can be skipped: check the report before retrying. No chats are moved by Setup. |
 | Edit workspace | On the loopback dashboard, edit Codex MCP tables, `AGENTS.md`, `AGENTS.override.md` and named Codex/shared `SKILL.md` manifests. Edits are validated, checked for stale content and backed up. Exo does not execute a skill or MCP command. These are local workspace files, not per-provider instructions. |
 | Model picker and aggregation | Keep using the dashboard filters and the ordered, model-aware failover queue. **Aggregation** publishes selected IDs at `/v1/models` as `exo/<provider>/<model>`. These pin **both** provider and model; no silent fallback to another relay. Clear the selection to restore ordinary listing. |
 | Wire formats | Clients can use Chat Completions, Responses, Anthropic Messages and Gemini `generateContent` / `streamGenerateContent`. Select a native upstream protocol in the provider editor to bridge other clients. Matching-native paths preserve vendor fields such as signed thinking blocks. Cross-format adapters support ordinary text, streaming and common tool calls, but cannot promise vendor-specific reasoning/signatures or server-tool parity. Token counting requires a matching native provider. |
@@ -144,7 +155,7 @@ Prefer a portable folder? Download **`exo-switch-v2.0.3-windows-x64.zip`**, extr
 
 ## SHA-256 Verified Auto-Updates
 
-Exo Switch checks GitHub Releases directly from the topbar or **Wiring & Engine → Updates**:
+Exo Switch checks GitHub Releases directly from the footer or **Settings → Startup and updates**:
 
 1. **Strict Host Allowlist** — Downloads are restricted exclusively to official GitHub release hosts (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com`).
 2. **Mandatory Checksum Verification** — Computes a pure-Rust RFC 6234 SHA-256 digest and matches it against `SHA256SUMS.txt`. Any release without a matching checksum is refused.
@@ -222,7 +233,7 @@ node scripts/smoke-dashboard.mjs      # Node 22+ and Chromium; CHROME_BIN can se
 
 - **Window doesn't open in the native Tauri shell** — Make sure `exo-switch-ui.exe` sits in the same folder as `exo-switch.exe` (the installer handles this automatically). If missing, Exo falls back to an Edge/Chrome app window.
 - **Port `8791` already in use** — Exo Switch automatically chooses another local port. Re-run wiring for tools that cached the previous route; the active address is shown in the dashboard and tray tooltip.
-- **Codex still pointing to an old provider** — Open **Wiring & Engine** and re-apply wiring, or click **Restore Backup** to revert `~/.codex/config.toml`.
+- **Codex still pointing to an old provider** — Open **Apps** and connect Codex again, or click **Restore Backup** to revert `~/.codex/config.toml`.
 - **Need help or want to share a provider preset?** Join the [Exo Switch Discord](https://discord.gg/mp72DbHSK).
 
 <br />

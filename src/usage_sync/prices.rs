@@ -43,14 +43,20 @@ pub struct Tokens {
 
 impl Price {
     pub fn micros(&self, t: &Tokens) -> u64 {
+        self.parts(t).iter().sum::<f64>().round() as u64
+    }
+
+    /// Millionths of a dollar for new input, writing to the cache, cached input and output.
+    pub fn parts(&self, t: &Tokens) -> [f64; 4] {
         let written = t.written.min(t.fresh);
         // Most vendors don't charge extra for writing to the cache and list no price.
         let write_price = if self.cache_write > 0.0 { self.cache_write } else { self.input };
-        let cost = (t.fresh - written) as f64 * self.input
-            + written as f64 * write_price
-            + t.cached as f64 * self.cache_read
-            + t.output as f64 * self.output;
-        cost.round() as u64
+        [
+            (t.fresh - written) as f64 * self.input,
+            written as f64 * write_price,
+            t.cached as f64 * self.cache_read,
+            t.output as f64 * self.output,
+        ]
     }
 }
 

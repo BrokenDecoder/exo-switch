@@ -545,7 +545,7 @@ pub async fn check_latest_release(client: &reqwest::Client, repo: &str) -> Updat
         return base_result(
             repo_clean,
             "not_configured",
-            "Set your GitHub repository (owner/repo) in Wiring & Engine or EXO_SWITCH_REPO to enable auto-updates.".to_string(),
+            "Set your GitHub repository (owner/repo) under Settings > Startup and updates, or in EXO_SWITCH_REPO, to enable auto-updates.".to_string(),
             true,
         );
     }

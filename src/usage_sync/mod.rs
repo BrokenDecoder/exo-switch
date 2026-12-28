@@ -6,10 +6,24 @@ mod cc_history;
 mod logs;
 mod merge;
 pub mod prices;
+mod query;
+#[cfg(test)]
+mod query_tests;
 #[cfg(test)]
 mod tests;
 
 pub use cc_history::import as import_cc_history;
+pub use query::UsageQuery;
+
+/// How the apps' files are found and read. Chat history uses the same ones.
+pub mod files {
+    pub use super::apps::{
+        env_or, has_table, json_lines, millis, open_read_only, plain_text, rows,
+    };
+    pub use super::logs::collect_files_by_ext;
+}
+
+use query::local_start_of_day;
 
 use crate::config::data_dir;
 use buckets::build_buckets;
@@ -20,7 +34,7 @@ use chrono::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
@@ -208,25 +222,6 @@ impl Default for UsageSyncInner {
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
-pub struct UsageQuery {
-    #[serde(default)]
-    pub range: String,
-    #[serde(default)]
-    pub start: String,
-    #[serde(default)]
-    pub end: String,
-    #[serde(default)]
-    pub provider: String,
-    #[serde(default)]
-    pub model: String,
-    #[serde(default)]
-    pub status: String,
-    /// The app, by the name shown on the page.
-    #[serde(default)]
-    pub source: String,
-}
-
 pub fn proxy_events_log_path() -> PathBuf {
     data_dir().join("proxy_events.jsonl")
 }
@@ -368,248 +363,6 @@ impl UsageSyncStore {
         guard.last_sync_label = label.clone();
         (files_scanned, total, label)
     }
-
-    pub fn query(&self, q: &UsageQuery) -> Value {
-        let (files_scanned, total_events, synced_at) = self.sync_if_needed(false);
-        // O(1) Arc clone + tiny interner snapshot (only unique provider/model names, ~20 strings)
-        let (events_arc, prov_names, model_names) = {
-            let guard = self.inner.lock().unwrap();
-            (
-                Arc::clone(&guard.all_events),
-                guard.providers.clone(),
-                guard.models.clone(),
-            )
-        };
-
-        let book = Book::open();
-        let priced: Vec<Option<(Price, bool)>> =
-            model_names.items.iter().map(|model| book.find(model)).collect();
-        let cost_of = |ev: &CompactEvent| -> u64 {
-            let price = priced.get(ev.model_id as usize).copied().flatten();
-            price.map_or(0, |(price, _)| price.micros(&ev.tokens()))
-        };
-
-        let now = Local::now();
-        let today = now.date_naive();
-        let range = if q.range.trim().is_empty() {
-            "today"
-        } else {
-            q.range.trim()
-        };
-
-        let (start_ts, end_ts, chart_mode, start_date, end_date) = match range {
-            "24h" => {
-                let s = (now - ChronoDuration::hours(23)).timestamp();
-                (s, now.timestamp() + 60, "hourly", today - ChronoDuration::days(1), today)
-            }
-            "7d" => {
-                let sd = today - ChronoDuration::days(6);
-                let s = local_start_of_day(sd);
-                (s, now.timestamp() + 60, "daily", sd, today)
-            }
-            "14d" => {
-                let sd = today - ChronoDuration::days(13);
-                let s = local_start_of_day(sd);
-                (s, now.timestamp() + 60, "daily", sd, today)
-            }
-            "30d" => {
-                let sd = today - ChronoDuration::days(29);
-                let s = local_start_of_day(sd);
-                (s, now.timestamp() + 60, "daily", sd, today)
-            }
-            "all" => {
-                let sd = today - ChronoDuration::days(370);
-                (0i64, now.timestamp() + 60, "heatmap", sd, today)
-            }
-            "custom" => {
-                let sd = parse_date_param(&q.start).unwrap_or(today);
-                let ed = parse_date_param(&q.end).unwrap_or(today);
-                let (sd, ed) = if sd <= ed { (sd, ed) } else { (ed, sd) };
-                let s = local_start_of_day(sd);
-                let e = local_end_of_day(ed);
-                let span = (ed - sd).num_days();
-                let mode = if span <= 0 {
-                    "hourly"
-                } else if span <= 45 {
-                    "daily"
-                } else {
-                    "heatmap"
-                };
-                (s, e, mode, sd, ed)
-            }
-            _ => {
-                let s = local_start_of_day(today);
-                (s, now.timestamp() + 60, "hourly", today, today)
-            }
-        };
-
-        let mut avail_providers: BTreeSet<&str> = BTreeSet::new();
-        let mut avail_models: BTreeSet<&str> = BTreeSet::new();
-        let mut avail_sources: BTreeSet<&str> = BTreeSet::new();
-        let mut window_events: Vec<&CompactEvent> = Vec::new();
-        for ev in events_arc.iter() {
-            if ev.ts >= start_ts && ev.ts <= end_ts {
-                avail_providers.insert(prov_names.resolve(ev.provider_id));
-                avail_models.insert(model_names.resolve(ev.model_id));
-                avail_sources.insert(source_name(ev.source_id));
-                window_events.push(ev);
-            }
-        }
-
-        let prov_filter = q.provider.trim();
-        let model_filter = q.model.trim();
-        let status_filter = q.status.trim();
-        let source_filter = q.source.trim();
-
-        let mut filtered: Vec<(&CompactEvent, u64)> = Vec::new();
-        let mut total_cost_micros = 0u64;
-        let mut total_fresh = 0u64;
-        let mut total_cached = 0u64;
-        let mut total_out = 0u64;
-        let mut total_reqs = 0u64;
-        let mut failed_reqs = 0u64;
-        let mut ttft_sum = 0u64;
-        let mut ttft_cnt = 0u64;
-
-        let mut unpriced = 0u64;
-        let mut source_agg: HashMap<u8, Totals> = HashMap::new();
-        let mut prov_agg: HashMap<u16, Totals> = HashMap::new();
-        let mut model_agg: HashMap<(u16, u16), Totals> = HashMap::new();
-
-        for ev in window_events {
-            let p_str = prov_names.resolve(ev.provider_id);
-            let m_str = model_names.resolve(ev.model_id);
-            if !prov_filter.is_empty() && !p_str.eq_ignore_ascii_case(prov_filter) {
-                continue;
-            }
-            if !model_filter.is_empty() && !m_str.eq_ignore_ascii_case(model_filter) {
-                continue;
-            }
-            if !source_filter.is_empty() && source_name(ev.source_id) != source_filter {
-                continue;
-            }
-            if status_filter == "ok" && ev.failed >= ev.requests {
-                continue;
-            }
-            if status_filter == "failed" && ev.failed == 0 {
-                continue;
-            }
-            let cost = cost_of(ev);
-            filtered.push((ev, cost));
-            total_reqs += ev.requests as u64;
-            failed_reqs += ev.failed as u64;
-            total_fresh += ev.fresh_input;
-            total_cached += ev.cached_input;
-            total_out += ev.output_tokens;
-            total_cost_micros += cost;
-            if ev.ttft_ms > 0 {
-                ttft_sum += ev.ttft_ms as u64;
-                ttft_cnt += 1;
-            }
-            if priced.get(ev.model_id as usize).copied().flatten().is_none() {
-                unpriced += ev.fresh_input + ev.cached_input + ev.output_tokens;
-            }
-            source_agg.entry(ev.source_id).or_default().add(ev, cost);
-            prov_agg.entry(ev.provider_id).or_default().add(ev, cost);
-            model_agg.entry((ev.provider_id, ev.model_id)).or_default().add(ev, cost);
-        }
-
-        let total_cost = total_cost_micros as f64 / 1_000_000.0;
-        let total_input = total_fresh + total_cached;
-        let total_tokens = total_input + total_out;
-        let cache_hit_rate = if total_input > 0 {
-            ((total_cached as f64 / total_input as f64) * 1000.0).round() / 10.0
-        } else {
-            0.0
-        };
-        let success_rate = if total_reqs > 0 {
-            (((total_reqs - failed_reqs) as f64 / total_reqs as f64) * 1000.0).round() / 10.0
-        } else {
-            100.0
-        };
-        let avg_ttft_ms = if ttft_cnt > 0 { ttft_sum / ttft_cnt } else { 0 };
-
-        let buckets = build_buckets(&filtered, chart_mode, range, start_date, end_date, now);
-
-        let sources_out = largest_first(source_agg.into_iter().map(|(id, totals)| {
-            totals.row(json!({ "source": source_name(id) }))
-        }));
-        let providers_out = largest_first(prov_agg.into_iter().map(|(id, totals)| {
-            totals.row(json!({ "provider": prov_names.resolve(id) }))
-        }));
-        let models_out = largest_first(model_agg.into_iter().map(|((pid, mid), totals)| {
-            let price = priced.get(mid as usize).copied().flatten();
-            totals.row(json!({
-                "provider": prov_names.resolve(pid),
-                "model": model_names.resolve(mid),
-                "price": price.map(|(price, _)| price),
-                "own_price": price.is_some_and(|(_, own)| own),
-            }))
-        }));
-
-        let logs_out: Vec<Value> = filtered
-            .iter()
-            .filter(|(ev, _)| !ev.daily)
-            .take(250)
-            .map(|(ev, cost)| {
-                let dt = Local
-                    .timestamp_opt(ev.ts, 0)
-                    .single()
-                    .unwrap_or_else(Local::now);
-                let cost = (*cost as f64 / 100.0).round() / 10000.0;
-                json!({
-                    "ts": ev.ts,
-                    "time": dt.format("%H:%M:%S").to_string(),
-                    "date": dt.format("%Y-%m-%d").to_string(),
-                    "source": source_name(ev.source_id),
-                    "provider": prov_names.resolve(ev.provider_id),
-                    "model": model_names.resolve(ev.model_id),
-                    "cost": cost,
-                    "fresh_input": ev.fresh_input,
-                    "cached_input": ev.cached_input,
-                    "output_tokens": ev.output_tokens,
-                    "ttft_ms": ev.ttft_ms,
-                    "status": ev.status,
-                })
-            })
-            .collect();
-
-        json!({
-            "ok": true,
-            "range": range,
-            "start_date": start_date.format("%Y-%m-%d").to_string(),
-            "end_date": end_date.format("%Y-%m-%d").to_string(),
-            "chart_mode": chart_mode,
-            "summary": {
-                "total_cost": (total_cost * 100.0).round() / 100.0,
-                "total_requests": total_reqs,
-                "failed_requests": failed_reqs,
-                "total_tokens": total_tokens,
-                "fresh_input": total_fresh,
-                "cached_input": total_cached,
-                "output_tokens": total_out,
-                "cache_hit_rate": cache_hit_rate,
-                "avg_ttft_ms": avg_ttft_ms,
-                "success_rate": success_rate,
-                "unpriced_tokens": unpriced,
-            },
-            "buckets": buckets,
-            "sources": sources_out,
-            "providers": providers_out,
-            "models": models_out,
-            "logs": logs_out,
-            "filter_options": {
-                "sources": avail_sources.into_iter().collect::<Vec<_>>(),
-                "providers": avail_providers.into_iter().collect::<Vec<_>>(),
-                "models": avail_models.into_iter().collect::<Vec<_>>(),
-            },
-            "sync": {
-                "synced_at": synced_at,
-                "files_scanned": files_scanned,
-                "total_events": total_events,
-            }
-        })
-    }
 }
 
 impl CompactEvent {
@@ -621,77 +374,4 @@ impl CompactEvent {
             output: self.output_tokens,
         }
     }
-}
-
-#[derive(Default)]
-struct Totals {
-    requests: u64,
-    failed: u64,
-    fresh: u64,
-    cached: u64,
-    output: u64,
-    cost_micros: u64,
-}
-
-impl Totals {
-    fn add(&mut self, ev: &CompactEvent, cost: u64) {
-        self.requests += ev.requests as u64;
-        self.failed += ev.failed as u64;
-        self.fresh += ev.fresh_input;
-        self.cached += ev.cached_input;
-        self.output += ev.output_tokens;
-        self.cost_micros += cost;
-    }
-
-    /// `row` with these numbers added.
-    fn row(&self, mut row: Value) -> Value {
-        let input = self.fresh + self.cached;
-        let hit_rate = if input > 0 { self.cached as f64 / input as f64 } else { 0.0 };
-        row["requests"] = json!(self.requests);
-        row["failed"] = json!(self.failed);
-        row["fresh_input"] = json!(self.fresh);
-        row["cached_input"] = json!(self.cached);
-        row["output_tokens"] = json!(self.output);
-        row["tokens"] = json!(input + self.output);
-        row["cost"] = json!((self.cost_micros as f64 / 100.0).round() / 10000.0);
-        row["cache_hit_rate"] = json!((hit_rate * 1000.0).round() / 10.0);
-        row
-    }
-}
-
-fn largest_first(rows: impl Iterator<Item = Value>) -> Vec<Value> {
-    let mut rows: Vec<Value> = rows.collect();
-    rows.sort_by_key(|row| std::cmp::Reverse(row["tokens"].as_u64()));
-    rows
-}
-
-fn local_start_of_day(d: NaiveDate) -> i64 {
-    let ndt = d.and_hms_opt(0, 0, 0).unwrap();
-    Local
-        .from_local_datetime(&ndt)
-        .earliest()
-        .map(|dt| dt.timestamp())
-        .unwrap_or(0)
-}
-
-fn local_end_of_day(d: NaiveDate) -> i64 {
-    let ndt = d.and_hms_opt(23, 59, 59).unwrap();
-    Local
-        .from_local_datetime(&ndt)
-        .latest()
-        .map(|dt| dt.timestamp())
-        .unwrap_or(i64::MAX)
-}
-
-fn parse_date_param(s: &str) -> Option<NaiveDate> {
-    let t = s.trim();
-    if t.len() >= 10 {
-        if let Ok(d) = NaiveDate::parse_from_str(&t[..10], "%Y-%m-%d") {
-            return Some(d);
-        }
-    }
-    if let Ok(ndt) = NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M") {
-        return Some(ndt.date());
-    }
-    None
 }

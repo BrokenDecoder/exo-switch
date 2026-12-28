@@ -9,25 +9,25 @@ const HOMES: [&str; 11] = [
 ];
 
 /// Runs the test with its own empty home folder.
-fn run(name: &str, body: fn()) {
-    isolated_at(&format!("usage_sync::tests::{name}"), body);
+pub(super) fn run(name: &str, body: fn()) {
+    isolated_at(&format!("usage_sync::{}", if name.contains("::") { name.to_string() } else { format!("tests::{name}") }), body);
 }
 
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     for var in HOMES {
         std::env::remove_var(var);
     }
     fresh_profile()
 }
 
-fn put(home: &Path, file: &str, lines: &[Value]) {
+pub(super) fn put(home: &Path, file: &str, lines: &[Value]) {
     let path = home.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(path, text).unwrap();
 }
 
-fn ask(q: UsageQuery) -> Value {
+pub(super) fn ask(q: UsageQuery) -> Value {
     UsageSyncStore::new().query(&q)
 }
 
@@ -41,7 +41,7 @@ fn totals(v: &Value) -> [u64; 4] {
     [requests, &v["fresh_input"], &v["cached_input"], &v["output_tokens"]].map(|n| n.as_u64().unwrap())
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     Local::now().timestamp() - 3600
 }
 
@@ -49,29 +49,29 @@ fn stamp(ts: i64) -> String {
     DateTime::from_timestamp(ts, 0).unwrap().to_rfc3339()
 }
 
-fn claude(id: &str, ts: i64, usage: [u64; 4]) -> Value {
+pub(super) fn claude(id: &str, ts: i64, usage: [u64; 4]) -> Value {
     let [input, read, written, output] = usage;
     json!({"type":"assistant","timestamp":stamp(ts),"message":{"id":id,"model":"claude-opus-5-6","usage":{
         "input_tokens":input,"cache_read_input_tokens":read,"cache_creation_input_tokens":written,"output_tokens":output}}})
 }
 
-fn codex(ts: i64, total: [u64; 3], last: [u64; 3]) -> Value {
+pub(super) fn codex(ts: i64, total: [u64; 3], last: [u64; 3]) -> Value {
     let usage = |[i, c, o]: [u64; 3]| json!({"input_tokens":i,"cached_input_tokens":c,"output_tokens":o});
     json!({"timestamp":stamp(ts),"type":"event_msg","payload":{"type":"token_count","info":{
         "total_token_usage":usage(total),"last_token_usage":usage(last)}}})
 }
 
-fn thread(id: &str, parent: Option<&str>) -> Value {
+pub(super) fn thread(id: &str, parent: Option<&str>) -> Value {
     json!({"timestamp":stamp(now()),"type":"session_meta","payload":{"id":id,"forked_from_id":parent}})
 }
 
-fn through_exo(ts: i64, model: &str, usage: [u64; 3]) -> Value {
+pub(super) fn through_exo(ts: i64, model: &str, usage: [u64; 3]) -> Value {
     let [fresh, cached, output] = usage;
     json!({"ts":ts,"source":"Exo Proxy","provider":"one","model":model,"fresh_input":fresh,
         "cached_input":cached,"output_tokens":output,"ttft_ms":5,"status":200,"cost":9.0})
 }
 
-const EXO_LOG: &str = "ExoProxy/proxy_events.jsonl";
+pub(super) const EXO_LOG: &str = "ExoProxy/proxy_events.jsonl";
 
 #[test]
 fn a_claude_answer_counts_once_with_its_final_size() {
@@ -296,7 +296,7 @@ fn cc_switch_history_has_the_last_30_days_and_old_totals_once() {
         let v = all();
         assert_eq!(totals(&v["summary"]), [17, 30 + 31 + 100 + 1000 + 400, 100 + 100 + 30 + 3000 + 100, 50 + 51 + 5 + 200 + 40]);
         assert_eq!(v["summary"]["failed_requests"], 2);
-        assert!(v["filter_options"]["providers"].as_array().unwrap().contains(&json!("My Relay")));
+        assert!(v["filter_options"]["providers"].as_array().unwrap().iter().any(|o| o["name"] == "My Relay"));
         assert!(v["logs"].as_array().unwrap().iter().all(|l| l["date"] != old.to_string() || l["source"] == "Claude"));
         // Again, and with an empty database.
         import_cc_history(&db).unwrap();

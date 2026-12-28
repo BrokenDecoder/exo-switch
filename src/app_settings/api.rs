@@ -38,7 +38,7 @@ pub(super) fn status() -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn undo_last(app: &str) -> Result<String, String> {
+pub fn undo_last(app: &str) -> Result<String, String> {
     let name = label(app)?;
     let _guard = one_at_a_time();
     let Some((_, last)) = history(app)?.pop() else {
@@ -46,7 +46,16 @@ pub(super) fn undo_last(app: &str) -> Result<String, String> {
     };
     rewind(app, 1, false)?;
     let what = last.what.trim_end_matches('.');
+    if app == super::SHARED {
+        return Ok(format!("Undone: {what}. Restart the apps that are open."));
+    }
     Ok(format!("Undone for {name}: {what}. Restart it if it's open."))
+}
+
+/// The newest change that can be undone: when, and what.
+pub fn last_change(app: &str) -> Result<Option<(String, String)>, String> {
+    let _guard = one_at_a_time();
+    Ok(history(app)?.pop().map(|(_, step)| (step.time, step.what)))
 }
 
 pub(super) fn remove_exo(app: &str) -> Result<String, String> {

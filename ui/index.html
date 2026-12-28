@@ -38,7 +38,10 @@
   body[data-tab="providers"] { --tab-rgb: 232, 106, 51; --tab-rgb-2: 245, 158, 11; }
   body[data-tab="traffic"]   { --tab-rgb: 16, 185, 129; --tab-rgb-2: 56, 189, 248; }
   body[data-tab="tokens"]    { --tab-rgb: 245, 158, 11; --tab-rgb-2: 56, 189, 248; }
-  body[data-tab="wiring"]    { --tab-rgb: 129, 140, 248; --tab-rgb-2: 168, 85, 247; }
+  body[data-tab="chats"]     { --tab-rgb: 56, 189, 248; --tab-rgb-2: 129, 140, 248; }
+  body[data-tab="tools"]     { --tab-rgb: 52, 211, 153; --tab-rgb-2: 56, 189, 248; }
+  body[data-tab="apps"],
+  body[data-tab="settings"]  { --tab-rgb: 129, 140, 248; --tab-rgb-2: 168, 85, 247; }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
@@ -474,7 +477,7 @@
     background: var(--amber-soft); color: #FACC15; padding: 1px 6px; border-radius: 4px; font-weight: 500;
   }
 
-  /* VIEW 3: WIRING & ENGINE */
+  /* APPS AND SETTINGS */
   .page-pad { padding: 18px 22px 40px; height: 100%; display: block; overflow-y: auto; }
   .page-pad > * + * { margin-top: 14px; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
@@ -690,280 +693,6 @@
     .key-banner-form input { width: 100%; }
   }
 
-  /* Token & Usage Analytics View — Exo Switch Liquid Glass Edition */
-  .tokens-page {
-    padding: 18px 22px 26px; height: 100%; display: flex; flex-direction: column;
-  }
-  .tokens-inner {
-    width: 100%; max-width: 1380px; margin: 0 auto;
-    display: flex; flex-direction: column; gap: 14px;
-  }
-
-  /* Top Seamless Apple Glass Control Bar */
-  .ua-toolbar {
-    width: 100%; display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; flex-wrap: wrap; user-select: none;
-  }
-  .ua-bar-left, .ua-bar-right {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  }
-  .ua-dd { position: relative; }
-  .ua-pill-btn {
-    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
-    padding: 7px 14px; border-radius: 999px;
-    background: linear-gradient(180deg, rgba(30, 35, 46, 0.74), rgba(20, 24, 33, 0.68));
-    border: 1px solid rgba(255, 255, 255, 0.095);
-    color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(0, 0, 0, 0.18);
-    transition: border-color 0.2s var(--glass-spring), background 0.2s var(--glass-spring), color 0.2s, transform 0.16s var(--glass-spring);
-  }
-  .ua-pill-btn:active { transform: scale(0.97); }
-  .ua-ico { width: 13px; height: 13px; opacity: 0.78; flex-shrink: 0; }
-  .ua-pill-btn:hover { border-color: rgba(255, 255, 255, 0.20); background: rgba(36, 41, 54, 0.88); }
-  .ua-dd.open .ua-pill-btn, .ua-pill-btn.active {
-    border-color: rgba(56, 189, 248, 0.45); color: #E0F2FE;
-    background: rgba(56, 189, 248, 0.12);
-  }
-  .ua-caret { font-size: 10px; opacity: 0.65; transition: transform 0.2s var(--glass-spring); }
-  .ua-dd.open .ua-caret { transform: rotate(180deg); opacity: 1; }
-  .ua-spin { display: inline-block; transition: transform 0.3s; }
-  .ua-spinning .ua-spin { animation: uaSpin 0.8s linear infinite; }
-  @keyframes uaSpin { to { transform: rotate(360deg); } }
-
-  /* Frosted Popover (Calendar + Presets / Filter) */
-  .ua-pop {
-    position: absolute; top: calc(100% + 8px); left: 0; z-index: 60;
-    padding: 16px; border-radius: 18px;
-    background: rgba(16, 19, 27, 0.96);
-    backdrop-filter: blur(30px) saturate(185%); -webkit-backdrop-filter: blur(30px) saturate(185%);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-    opacity: 0; transform: translateY(-6px) scale(0.97); pointer-events: none;
-    transition: opacity 0.18s var(--glass-spring), transform 0.22s var(--glass-spring);
-  }
-  .ua-dd.open .ua-pop { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
-  .ua-pop-right { left: auto; right: 0; }
-
-  .ua-presets {
-    display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  }
-  .ua-preset-btn {
-    padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 500;
-    background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.09);
-    color: var(--text-2); cursor: pointer; transition: all 0.15s var(--ease);
-  }
-  .ua-preset-btn:hover { background: rgba(255, 255, 255, 0.09); color: var(--text); }
-  .ua-preset-btn.active {
-    background: rgba(232, 106, 51, 0.20); border-color: rgba(232, 106, 51, 0.55); color: #FDBA74;
-    font-weight: 600;
-  }
-
-  .ua-cal-grid {
-    display: grid; grid-template-columns: 185px 250px; gap: 14px; margin-top: 12px;
-  }
-  .ua-range-box {
-    display: flex; flex-direction: column; gap: 10px; justify-content: space-between;
-  }
-  .ua-date-field {
-    padding: 9px 11px; border-radius: 10px;
-    background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.10);
-  }
-  .ua-date-field.focus { border-color: rgba(232, 106, 51, 0.55); }
-  .ua-date-lbl {
-    font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3);
-  }
-  .ua-date-input {
-    width: 100%; margin-top: 4px; background: transparent; border: 0; color: var(--text);
-    font-family: var(--mono); font-size: 12.5px; outline: none; color-scheme: dark;
-  }
-  .ua-cal {
-    padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-  }
-  .ua-cal-head {
-    display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
-    font-size: 12.5px; font-weight: 600; color: var(--text);
-  }
-  .ua-cal-nav {
-    border: 0; background: rgba(255, 255, 255, 0.06); color: var(--text-2);
-    width: 24px; height: 24px; border-radius: 6px; cursor: pointer;
-  }
-  .ua-cal-nav:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
-  .ua-cal-dow {
-    display: grid; grid-template-columns: repeat(7, 1fr); text-align: center;
-    font-size: 10px; color: var(--text-3); margin-bottom: 4px;
-  }
-  .ua-cal-days {
-    display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px;
-  }
-  .ua-day {
-    height: 28px; border: 0; border-radius: 6px; background: transparent;
-    color: var(--text-2); font-family: var(--mono); font-size: 11.5px; cursor: pointer;
-    transition: background 0.12s, color 0.12s;
-  }
-  .ua-day:hover { background: rgba(255, 255, 255, 0.10); color: var(--text); }
-  .ua-day.muted { color: rgba(255, 255, 255, 0.22); }
-  .ua-day.in-range { background: rgba(232, 106, 51, 0.18); color: #FDBA74; }
-  .ua-day.sel { background: #E86A33; color: #FFFFFF; font-weight: 700; }
-
-  .ua-filter-pop { width: 270px; display: flex; flex-direction: column; gap: 10px; }
-  .ua-filter-lbl { font-size: 11px; font-weight: 600; color: var(--text-3); margin-bottom: 4px; }
-  .ua-filter-select {
-    width: 100%; padding: 7px 10px; border-radius: 8px;
-    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.11);
-    color: var(--text); font-size: 12px; font-family: var(--mono); outline: none; color-scheme: dark;
-  }
-
-  /* Unified Interactive 4-Metric + Chart Liquid Glass Card */
-  .ua-card {
-    border-radius: 20px; overflow: hidden;
-    background: linear-gradient(180deg, rgba(24, 28, 38, 0.76), rgba(15, 18, 25, 0.72));
-    backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.085);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 18px 44px rgba(0, 0, 0, 0.28);
-  }
-  .ua-kpi-ribbon {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-    border-bottom: 1px solid rgba(255, 255, 255, 0.075);
-  }
-  .ua-kpi-tab {
-    position: relative; border: 0; background: transparent; text-align: left;
-    padding: 16px 20px 15px; cursor: pointer;
-    border-right: 1px solid rgba(255, 255, 255, 0.055);
-    transition: background 0.18s var(--ease);
-  }
-  .ua-kpi-tab:last-child { border-right: none; }
-  .ua-kpi-tab:hover { background: rgba(255, 255, 255, 0.028); }
-  .ua-kpi-tab.active {
-    background: linear-gradient(180deg, rgba(56, 189, 248, 0.09), rgba(56, 189, 248, 0.02));
-  }
-  .ua-kpi-tab::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
-    background: transparent; transition: background 0.22s var(--glass-spring), box-shadow 0.22s;
-  }
-  .ua-kpi-tab.active[data-metric="cost"]::after     { background: #FBBF24; box-shadow: 0 0 12px rgba(251, 191, 36, 0.7); }
-  .ua-kpi-tab.active[data-metric="requests"]::after { background: #A78BFA; box-shadow: 0 0 12px rgba(167, 139, 250, 0.7); }
-  .ua-kpi-tab.active[data-metric="tokens"]::after   { background: #38BDF8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.75); }
-  .ua-kpi-tab.active[data-metric="cache"]::after    { background: #34D399; box-shadow: 0 0 12px rgba(52, 211, 153, 0.7); }
-  .ua-kpi-name { font-size: 11.5px; font-weight: 500; color: var(--text-2); }
-  .ua-kpi-num {
-    font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--text);
-    margin-top: 5px; letter-spacing: -0.025em; font-variant-numeric: tabular-nums;
-  }
-  .ua-kpi-sub {
-    font-family: var(--mono); font-size: 11px; color: var(--text-3); margin-top: 3px;
-  }
-
-  /* Chart / Heatmap Stage */
-  .ua-stage { padding: 16px 20px 18px; }
-  .ua-stage-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: 12px; flex-wrap: wrap;
-  }
-  .ua-stage-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
-  .ua-stage-meta { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
-
-  /* Bar Chart with Y-Axis */
-  .ua-bar-layout {
-    display: grid; grid-template-columns: 46px 1fr; gap: 10px; align-items: stretch;
-  }
-  .ua-yaxis {
-    height: 152px; display: flex; flex-direction: column; justify-content: space-between;
-    text-align: right; font-family: var(--mono); font-size: 10.5px; color: var(--text-3);
-    padding-bottom: 22px;
-  }
-  .ua-bars {
-    height: 152px; display: flex; align-items: flex-end; gap: 6px;
-    padding-bottom: 22px; position: relative;
-    background-image: linear-gradient(to top, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
-    background-size: 100% 43px;
-  }
-  .ua-bcol {
-    flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column;
-    justify-content: flex-end; align-items: center; position: relative; cursor: pointer;
-  }
-  .ua-chart-bar {
-    width: 100%; max-width: 32px; border-radius: 8px 8px 3px 3px;
-    transition: height 0.38s var(--glass-spring), filter 0.18s, transform 0.2s var(--glass-spring);
-  }
-  .ua-bcol:hover .ua-chart-bar { filter: brightness(1.16); transform: scaleY(1.03); transform-origin: bottom; }
-  .ua-chart-bar.m-tokens   { background: linear-gradient(180deg, #38BDF8, #0284C7); box-shadow: 0 0 16px rgba(56, 189, 248, 0.24); }
-  .ua-chart-bar.m-cost     { background: linear-gradient(180deg, #FBBF24, #D97706); box-shadow: 0 0 16px rgba(251, 191, 36, 0.22); }
-  .ua-chart-bar.m-requests { background: linear-gradient(180deg, #A78BFA, #7C3AED); box-shadow: 0 0 16px rgba(167, 139, 250, 0.24); }
-  .ua-chart-bar.m-cache    { background: linear-gradient(180deg, #34D399, #059669); box-shadow: 0 0 16px rgba(52, 211, 153, 0.24); }
-  .ua-blbl {
-    position: absolute; bottom: -20px; font-family: var(--mono); font-size: 10px;
-    color: var(--text-3); white-space: nowrap; user-select: none;
-  }
-
-  /* 53-Week Usage Heatmap */
-  .ua-hm-wrap { overflow-x: auto; padding-bottom: 4px; }
-  .ua-hm-months {
-    display: grid; grid-template-columns: 32px repeat(53, 1fr); gap: 3px;
-    font-family: var(--mono); font-size: 10px; color: var(--text-3); margin-bottom: 5px;
-    min-width: 740px;
-  }
-  .ua-hm-body {
-    display: grid; grid-template-columns: 32px 1fr; gap: 4px; min-width: 740px;
-  }
-  .ua-hm-dows {
-    display: grid; grid-template-rows: repeat(7, 13px); gap: 3px;
-    font-family: var(--mono); font-size: 10px; color: var(--text-3); align-items: center;
-  }
-  .ua-hm-grid {
-    display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 13px);
-    grid-auto-columns: minmax(11px, 1fr); gap: 3px;
-  }
-  .ua-hm-cell {
-    border-radius: 3px; background: rgba(255, 255, 255, 0.045); cursor: pointer;
-    transition: transform 0.14s, outline-color 0.14s;
-  }
-  .ua-hm-cell:hover { transform: scale(1.25); outline: 1px solid rgba(255, 255, 255, 0.55); z-index: 2; }
-  .ua-hm-legend {
-    display: flex; align-items: center; justify-content: flex-end; gap: 4px;
-    margin-top: 10px; font-size: 10.5px; color: var(--text-3);
-  }
-  .ua-hm-sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
-
-  /* Bottom Tabbed Panel */
-  .ua-tabs {
-    display: flex; align-items: center; gap: 6px;
-  }
-  .ua-tab {
-    position: relative; border: 0; background: transparent; color: var(--text-2);
-    font-size: 12.5px; font-weight: 500; padding: 6px 12px; border-radius: 999px; user-select: none;
-    cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
-    transition: color 0.16s, background 0.16s;
-  }
-  .ua-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.045); }
-  .ua-tab.active {
-    color: var(--text); font-weight: 600; background: rgba(255, 255, 255, 0.08);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  }
-  .ua-tab-cnt {
-    font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 99px;
-    background: rgba(255, 255, 255, 0.07); color: var(--text-2);
-  }
-  .ua-src-pill {
-    font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px;
-    background: rgba(56, 189, 248, 0.12); color: #7DD3FC;
-    border: 1px solid rgba(56, 189, 248, 0.22);
-  }
-  .ua-src-pill.src-proxy {
-    background: rgba(232, 106, 51, 0.14); color: #FDBA74;
-    border-color: rgba(232, 106, 51, 0.28);
-  }
-  .ua-src-pill.src-claude {
-    background: rgba(168, 85, 247, 0.14); color: #D8B4FE;
-    border-color: rgba(168, 85, 247, 0.28);
-  }
-
-  @media (max-width: 960px) {
-    .ua-kpi-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .ua-cal-grid { grid-template-columns: 1fr; }
-  }
-
   /* Auto-Update Pill & Modal */
   .update-pill {
     display: inline-flex; align-items: center; gap: 6px;
@@ -1081,8 +810,10 @@
   }
 </style>
 <link rel="stylesheet" href="/_ui/exa.css" />
+<link rel="stylesheet" href="/_ui/usage.css" />
 <link rel="stylesheet" href="/_ui/fx.css" />
 <link rel="stylesheet" href="/_ui/dubias.css" />
+<link rel="stylesheet" href="/_ui/pages.css" />
 </head>
 <body data-tab="providers">
 <div class="shell">
@@ -1099,20 +830,26 @@
       <button class="nav-tab active" data-view="providers" onclick="switchView('providers')">
         Providers <span class="count-pill" id="navProvCount">0</span>
       </button>
+      <button class="nav-tab" data-view="apps" onclick="switchView('apps')">
+        Apps
+      </button>
       <button class="nav-tab" data-view="traffic" onclick="switchView('traffic')">
         Routing <span class="count-pill" id="navReqCount">0</span>
       </button>
       <button class="nav-tab" data-view="tokens" onclick="switchView('tokens')">
-        Usage <span class="count-pill" id="navTokCount">0</span>
+        Usage
+      </button>
+      <button class="nav-tab" data-view="chats" onclick="switchView('chats')">
+        Chats
+      </button>
+      <button class="nav-tab" data-view="tools" onclick="switchView('tools')">
+        Tools
       </button>
       <button class="nav-tab" data-view="dubias" onclick="switchView('dubias')">
         Dubias
       </button>
-      <button class="nav-tab" data-view="wiring" onclick="switchView('wiring')">
-        Wiring & Engine
-      </button>
-      <button class="nav-tab" data-view="changelog" onclick="switchView('changelog')">
-        Changelog
+      <button class="nav-tab" data-view="settings" onclick="switchView('settings')">
+        Settings
       </button>
     </nav>
 
@@ -1380,12 +1117,10 @@
       </div>
     </section>
 
-    <!-- VIEW 3: WIRING & ENGINE -->
     <!-- VIEW 2.5: TOKEN ANALYTICS -->
     <section id="view-tokens" class="view">
       <div class="tokens-page scroll">
         <div class="tokens-inner">
-          <!-- Top Seamless Control Bar -->
           <div class="ua-toolbar">
             <div class="ua-bar-left">
               <div class="ua-dd" id="uaRangeDd">
@@ -1433,48 +1168,25 @@
                 </div>
               </div>
 
-              <div class="ua-dd" id="uaFilterDd">
-                <button class="ua-pill-btn" id="uaFilterBtn" type="button" onclick="toggleUaPop('uaFilterDd', event)">
-                  <svg class="ua-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" stroke-linecap="round"/></svg>
-                  <span id="uaFilterLabel">App / Provider / Model</span>
-                  <span class="ua-caret">&#9662;</span>
-                </button>
-                <div class="ua-pop ua-filter-pop">
-                  <div>
-                    <label class="ua-filter-lbl" for="uaSourceFilter">App</label>
-                    <select class="ua-filter-select" id="uaSourceFilter" onchange="applyUaFilters()">
-                      <option value="">All Apps</option>
-                    </select>
-                  </div>
-                  <div>
-                    <div class="ua-filter-lbl">Provider</div>
-                    <select class="ua-filter-select" id="uaProvFilter" onchange="applyUaFilters()">
-                      <option value="">All Providers</option>
-                    </select>
-                  </div>
-                  <div>
-                    <div class="ua-filter-lbl">Model</div>
-                    <select class="ua-filter-select" id="uaModelFilter" onchange="applyUaFilters()">
-                      <option value="">All Models</option>
-                    </select>
-                  </div>
-                  <div style="display:flex;justify-content:flex-end">
-                    <button class="btn btn-ghost btn-sm" type="button" onclick="clearUaFilters()">Clear Filter</button>
-                  </div>
-                </div>
-              </div>
             </div>
-
             <div class="ua-bar-right">
-              <button class="ua-pill-btn" id="uaSyncBtn" type="button" onclick="forceUaSync()" title="Rescan local Codex & Claude session logs + Exo Switch proxy logs">
+              <button class="ua-pill-btn" id="uaSyncBtn" type="button" onclick="forceUaSync()" title="Read the apps' logs again">
                 <span class="ua-spin">&#8635;</span>
-                <span id="uaSyncLabel">Synced just now</span>
+                <span id="uaSyncLabel">Reading logs</span>
               </button>
-              <button class="btn btn-sm" type="button" onclick="resetUsageStats()" title="Clear live Exo Switch proxy counters">Reset Proxy</button>
+              <button class="ua-pill-btn" id="uaExport" type="button" onclick="exportUsage()" title="Save everything shown here as a spreadsheet file">Export CSV</button>
             </div>
           </div>
+          <div class="us-filters">
+            <div class="us-apps" id="uaApps" role="group" aria-label="App"></div>
+            <select class="limit-select" id="uaProvFilter" aria-label="Provider" onchange="setUaFilter('provider', this.value)"></select>
+            <select class="limit-select" id="uaModelFilter" aria-label="Model" onchange="setUaFilter('model', this.value)"></select>
+            <select class="limit-select" id="uaStatusFilter" aria-label="Status" onchange="setUaFilter('status', this.value)"></select>
+            <button class="btn btn-sm btn-ghost" id="uaClear" type="button" onclick="clearUaFilters()" hidden>Clear filters</button>
+          </div>
+          <p class="us-problem" id="uaProblem" role="alert"></p>
 
-          <!-- Unified 4-Metric Ribbon + Adaptive Chart / Heatmap Card -->
+          <!-- Chart and totals -->
           <div class="use-grid bento" id="useGrid">
             <div class="card use-main">
               <div class="rib-head"><h3 id="uaStageTitle">Tokens per hour</h3><span id="ribbonDelta" hidden></span></div>
@@ -1508,43 +1220,28 @@
             <div class="card use-wide"><h3>Top providers</h3><div class="rank" id="rankProviders"></div></div>
           </div>
 
-          <!-- Clean Tabbed Bottom Panel -->
-          <div class="panel" style="min-height:260px">
+          <div class="panel us-panel">
             <div class="panel-head">
               <div class="ua-tabs">
-                <button class="ua-tab active" data-uatab="logs" type="button" onclick="setUaTab('logs')">
-                  Request Logs <span class="ua-tab-cnt" id="uaCntLogs">0</span>
-                </button>
-                <button class="ua-tab" data-uatab="sources" type="button" onclick="setUaTab('sources')">
-                  Apps <span class="count-pill" id="uaCntSources">0</span>
-                </button>
-                <button class="ua-tab" data-uatab="providers" type="button" onclick="setUaTab('providers')">
-                  Providers <span class="ua-tab-cnt" id="uaCntProvs">0</span>
-                </button>
-                <button class="ua-tab" data-uatab="models" type="button" onclick="setUaTab('models')">
-                  Models <span class="ua-tab-cnt" id="uaCntModels">0</span>
-                </button>
-              </div>
-              <div class="panel-head-right">
-                <select class="limit-select" id="uaStatusFilter" onchange="applyUaFilters()">
-                  <option value="">All Statuses</option>
-                  <option value="ok">200 OK</option>
-                  <option value="failed">Failed</option>
-                </select>
+                <button class="ua-tab active" data-uatab="logs" type="button" onclick="setUaTab('logs')">Requests <span class="ua-tab-cnt" id="uaCntLogs">0</span></button>
+                <button class="ua-tab" data-uatab="sources" type="button" onclick="setUaTab('sources')">Apps <span class="ua-tab-cnt" id="uaCntSources">0</span></button>
+                <button class="ua-tab" data-uatab="providers" type="button" onclick="setUaTab('providers')">Providers <span class="ua-tab-cnt" id="uaCntProvs">0</span></button>
+                <button class="ua-tab" data-uatab="models" type="button" onclick="setUaTab('models')">Models <span class="ua-tab-cnt" id="uaCntModels">0</span></button>
               </div>
             </div>
-            <div class="table-scroll scroll" style="max-height:360px">
+            <div class="table-scroll scroll">
               <table id="uaTable">
                 <thead id="uaThead"></thead>
                 <tbody id="uaTbody"></tbody>
               </table>
             </div>
+            <div class="us-pages" id="uaPages" hidden></div>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="view-wiring" class="view">
+    <section id="view-apps" class="view">
       <div class="page-pad scroll">
         <div class="grid-3 bento">
           <div class="wire-card card">
@@ -1616,245 +1313,21 @@
           <div id="appSettingsList" aria-live="polite"></div>
         </div>
 
-        <!-- Strict Model-Aware Failover & Circuit Breaker -->
         <div class="panel">
           <div class="panel-head">
             <div class="panel-head-left">
-              <h3>Strict Model-Aware Failover & Circuit Breaker</h3>
-              <span class="panel-sub">Automatically routes around outages without ever downgrading your model</span>
-            </div>
-            <div class="panel-head-right">
-              <span class="tag t-online" id="breakerStatusBadge">All Circuits Closed</span>
-              <button class="btn btn-sm" onclick="resetBreakers()">Reset Breakers</button>
+              <h3>Tools for apps</h3>
             </div>
           </div>
           <div class="sys-row">
             <div class="sys-info">
-              <div class="sys-title">Auto-Failover Across Backup Providers</div>
-              <div class="sys-desc">When the primary provider fails with 5xx, 429, or network timeout, automatically try healthy backups in your Failover Queue.</div>
+              <div class="sys-title">Environment Conflict Scanner</div>
+              <div class="sys-desc" id="envConflictSummary">Checks User env vars for stale <code>OPENAI_BASE_URL</code> or <code>ANTHROPIC_BASE_URL</code> overrides hijacking your tools.</div>
             </div>
-            <div class="toggle-pill" onclick="toggleBoolSetting('auto_failover')">
-              <div class="switch on" id="swAutoFailover"></div>
-              <span id="lblAutoFailover">Enabled</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn-sm" onclick="scanEnvConflicts()">Scan Conflicts</button>
+              <button class="btn btn-danger btn-sm" id="btnClearConflicts" style="display:none" onclick="clearEnvConflicts()">Clear Conflicts</button>
             </div>
-          </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Strict Model Lock (No Silent Downgrades)</div>
-              <div class="sys-desc">Only fails over to backup providers that carry the exact same requested model (e.g., if only 1 provider has gpt-6.3-astra, it will NEVER shift to a worse model).</div>
-            </div>
-            <div class="toggle-pill" onclick="toggleBoolSetting('strict_model_failover')">
-              <div class="switch on" id="swStrictModel"></div>
-              <span id="lblStrictModel">Strict</span>
-            </div>
-          </div>
-          <div class="sys-row" style="flex-direction:column;align-items:stretch;gap:8px">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-              <div class="sys-info">
-                <div class="sys-title">Failover Priority Queue</div>
-                <div class="sys-desc">Order of backup providers checked when the active provider trips or goes down. Leave empty to auto-check all keyed providers carrying the same model.</div>
-              </div>
-              <div style="display:flex;gap:6px;align-items:center">
-                <select class="limit-select" id="addQueueSelect" style="min-width:160px"></select>
-                <button class="btn btn-sm" onclick="addToFailoverQueue()">+ Add Backup</button>
-              </div>
-            </div>
-            <div class="queue-list" id="failoverQueueList"></div>
-          </div>
-          <div class="settings-grid" style="padding-top:8px">
-            <div class="field"><label>Circuit Breaker Failure Threshold (consecutive errors)</label><input id="setBreakerThreshold" type="number" min="1" max="20" /></div>
-            <div class="field"><label>Circuit Breaker Cooldown (seconds)</label><input id="setBreakerCooldown" type="number" min="10" max="600" /></div>
-          </div>
-        </div>
-
-        <!-- Smart Model Fallback Upgrader -->
-        <div class="panel" id="upgraderPanel">
-          <div class="panel-head">
-            <div class="panel-head-left">
-              <h3>Smart Model Fallback Upgrader</h3>
-              <span class="panel-sub">Optionally upgrade weaker or subagent model calls (Haiku, Mini, Nano, Flash) to flagship models before routing</span>
-            </div>
-            <div class="panel-head-right">
-              <span class="tag t-muted" id="upgraderStatusBadge">Optional · Off</span>
-              <div class="toggle-pill" onclick="toggleBoolSetting('model_upgrader_enabled')">
-                <div class="switch" id="swModelUpgrader"></div>
-                <span id="lblModelUpgrader">Off</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="upg-body">
-            <div class="upg-presets">
-              <span class="upg-presets-lbl">Quick Presets:</span>
-              <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('gpt_mini')">+ GPT Mini / Nano</button>
-              <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('claude_haiku')">+ Claude Haiku</button>
-              <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('gemini_flash')">+ Gemini Flash / Lite</button>
-              <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('all_weak')">+ All Weak / Fast Models</button>
-            </div>
-
-            <div class="upg-rules-list" id="upgraderRulesList"></div>
-
-            <div class="upg-editor" id="upgraderEditor">
-              <div class="upg-editor-grid">
-                <div class="field">
-                  <label>Rule Name (optional)</label>
-                  <input id="upgName" type="text" placeholder="e.g. Upgrade Haiku Subagents" />
-                </div>
-                <div class="field">
-                  <label>Match Pattern (globs <code>*</code>, commas, or <code>re:regex</code>)</label>
-                  <input id="upgPattern" type="text" placeholder="claude-*-haiku*, claude-haiku-*" />
-                </div>
-                <div class="field">
-                  <label>Upgrade Target Strategy</label>
-                  <select id="upgTargetMode" class="limit-select" onchange="onUpgraderTargetModeChange()">
-                    <option value="auto:same-family">Auto · Same-Family Flagship (Recommended)</option>
-                    <option value="auto">Auto · Provider Best Flagship</option>
-                    <option value="explicit">Specific Model ID...</option>
-                  </select>
-                </div>
-                <div class="field" id="upgExplicitWrap" style="display:none">
-                  <label>Target Flagship Model ID</label>
-                  <input id="upgExplicitModel" type="text" list="upgModelDatalist" placeholder="e.g. claude-opus-4-6 or gpt-6.3-astra" />
-                  <datalist id="upgModelDatalist"></datalist>
-                </div>
-                <div class="field">
-                  <label>Provider Scope</label>
-                  <select id="upgProviderScope" class="limit-select"></select>
-                </div>
-              </div>
-              <div class="upg-editor-foot">
-                <label class="upg-chk">
-                  <input type="checkbox" id="upgSmartFallback" checked />
-                  <span>Smart Fallback (if explicit target is missing/failed on provider, fall back to best live model)</span>
-                </label>
-                <div class="upg-editor-actions">
-                  <button type="button" class="btn btn-sm btn-ghost" id="upgCancelEditBtn" style="display:none" onclick="cancelEditUpgraderRule()">Cancel</button>
-                  <button type="button" class="btn btn-sm btn-primary" id="upgSaveRuleBtn" onclick="saveUpgraderRule()">+ Add Upgrade Rule</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="upg-sim">
-              <span class="upg-sim-lbl">Live Rule Simulator</span>
-              <input id="upgTestInput" type="text" placeholder="Type any model (e.g. claude-haiku-4-5-20251001, gpt-5-mini)..." onkeydown="if(event.key==='Enter')runUpgraderTest()" />
-              <select id="upgTestProvider" class="limit-select"></select>
-              <button type="button" class="btn btn-sm" onclick="runUpgraderTest()">Test Rule</button>
-              <div class="upg-sim-result" id="upgTestResult"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Silent Compaction -->
-        <div class="panel">
-          <div class="panel-head">
-            <div class="panel-head-left">
-              <h3>Silent Compaction</h3>
-              <span class="panel-sub">Lossless prefix-cached history folding, mid-chat decrypt repair, UUIDv7 session rotation &amp; compact fallback</span>
-            </div>
-            <div class="panel-head-right">
-              <span class="tag t-online" id="sfModeBadge">Auto · Silent</span>
-              <span class="tag t-muted" id="sfStatsBadge">0 folded · 0 repairs · 0 rotated</span>
-            </div>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;padding:12px 18px 0">
-            <button type="button" class="btn btn-sm" onclick="applySessionPreset('auto', 0, 20, 0)">Smart Auto (Zero-Touch)</button>
-            <button type="button" class="btn btn-sm" onclick="applySessionPreset('auto', 85, 20, 0)">Long-Thread Safe (Fold @ 85)</button>
-            <button type="button" class="btn btn-sm" onclick="applySessionPreset('windowed', 45, 12, 80)">Tight Window (Fold @ 45)</button>
-          </div>
-          <div class="settings-grid">
-            <div class="field">
-              <label for="setSfMode">Silent Compaction Mode</label>
-              <select id="setSfMode" class="limit-select">
-                <option value="auto">Auto · Zero-Touch + Reactive Compaction (Recommended)</option>
-                <option value="windowed">Windowed · Bucketed Prefix Fold (Cache-Safe)</option>
-                <option value="maximal">Maximal · Fold All Completed Prior Turns</option>
-                <option value="off">Off (Disabled)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="setTurnMax">Proactive Fold Threshold (model turns, 0 = auto @ 86)</label>
-              <input id="setTurnMax" type="number" min="0" max="500" />
-            </div>
-            <div class="field">
-              <label for="setTurnKeep">Keep Recent Native Turns</label>
-              <input id="setTurnKeep" type="number" min="0" max="200" />
-            </div>
-            <div class="field">
-              <label for="setSessionRotate">Proactive Session Rotation (requests, 0 = reactive)</label>
-              <input id="setSessionRotate" type="number" min="0" max="1000" />
-            </div>
-          </div>
-          <div class="sys-row" style="border-top:1px solid var(--line);margin-top:4px">
-            <div class="sys-info">
-              <div class="sys-title">Auto-Compact Escalation (<code>/v1/responses/compact</code>)</div>
-              <div class="sys-desc">Only if lossless folding still hits a hard context or turn ceiling, call upstream compaction (cached per prefix) and retry once.</div>
-            </div>
-            <button class="toggle-pill" type="button" role="switch" aria-label="Auto-Compact Escalation" aria-checked="true" onclick="toggleBoolSetting('session_compact_fallback')">
-              <span class="switch on" id="swSfCompact"></span>
-              <span id="lblSfCompact">On</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Proxy Engine Settings -->
-        <div class="panel">
-          <div class="panel-head">
-            <div class="panel-head-left">
-              <h3>Proxy Engine Settings</h3>
-            </div>
-            <div class="panel-head-right">
-              <span class="tag t-online">Fallback blocker: active</span>
-              <span class="tag t-muted" id="engineUpgraderTag">Model Upgrader: Off</span>
-              <span class="tag t-muted">Protocol Bridge: Auto</span>
-              <button class="btn btn-sm" onclick="openTraceModal()">View Trace Log</button>
-            </div>
-          </div>
-          <div class="settings-grid">
-            <div class="field"><label for="setBlockedModels">Additional blocked model IDs</label>
-              <textarea id="setBlockedModels" rows="2" maxlength="25800" placeholder="One exact model ID per line"></textarea>
-              <small>Luna remains blocked. Turn off block notifications in Notices for silent enforcement.</small></div>
-            <div class="field"><label>Key Cooldown (seconds)</label><input id="setCooldown" type="number" min="5" max="600" /></div>
-            <div class="field"><label>Max Retries</label><input id="setRetries" type="number" min="1" max="50" /></div>
-          </div>
-          <div style="padding:0 15px 15px;display:flex;justify-content:flex-end">
-            <button class="btn btn-primary" onclick="saveSettings()">Save All Engine Settings</button>
-          </div>
-        </div>
-
-        <!-- Privacy, System & Backup -->
-        <div class="panel">
-          <div class="panel-head">
-            <div class="panel-head-left">
-              <h3>Privacy, System & Backup</h3>
-              <span class="panel-sub">Security guardrails, login startup, env diagnostics & shareable config</span>
-            </div>
-          </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Privacy Guard</div>
-              <div class="sys-desc">Hide common keys, bearer tokens and email addresses in prompts. Restore exact placeholders in reply text, never in tool arguments.</div>
-            </div>
-            <button class="toggle-pill" type="button" role="switch" aria-label="Privacy Guard" aria-checked="false" onclick="toggleBoolSetting('privacy_filter_enabled')">
-              <span class="switch" id="swPrivacy"></span>
-              <span id="lblPrivacy">Off</span>
-            </button>
-          </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Decacher</div>
-              <div class="sys-desc">Use a fresh cache key on Responses requests. This can increase costs and quota usage. Providers may still cache prompts.</div>
-            </div>
-            <button class="toggle-pill" type="button" role="switch" aria-label="Decacher" aria-checked="false" onclick="toggleBoolSetting('decacher_enabled')">
-              <span class="switch" id="swDecacher"></span>
-              <span id="lblDecacher">Off</span>
-            </button>
-          </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Runaway reasoning guard</div>
-              <div class="sys-desc">Stops repeated empty reasoning on native Responses streams. A stopped stream is not replayed.</div>
-            </div>
-            <span class="tag">Always on</span>
           </div>
           <div class="sys-row local-tools">
             <div class="sys-info">
@@ -1868,67 +1341,329 @@
               <button class="btn btn-sm" onclick="openTool('catalog')">Aggregation</button>
             </div>
           </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Start on Login (Minimized to System Tray)</div>
-              <div class="sys-desc">Automatically launches Exo Switch silently in the background when you sign in.</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-settings" class="view">
+      <div class="set scroll" id="setScroll">
+        <nav class="set-nav" aria-label="Settings">
+          <button type="button" data-go="failover">Backup providers</button>
+          <button type="button" data-go="upgrades">Model upgrades</button>
+          <button type="button" data-go="compaction">Long chats</button>
+          <button type="button" data-go="proxy">Requests</button>
+          <button type="button" data-go="privacy">Privacy</button>
+          <button type="button" data-go="system">Startup and updates</button>
+          <button type="button" data-go="backup">Backup and import</button>
+          <div class="set-save">
+            <button class="btn btn-primary btn-sm" id="setSave" type="button" onclick="saveSettings()" disabled>Save changes</button>
+            <p id="setHint" role="status">Switches save right away.</p>
+          </div>
+        </nav>
+        <div class="set-parts">
+          <!-- Strict Model-Aware Failover & Circuit Breaker -->
+          <div class="panel" data-part="failover">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Backup providers</h3>
+                <span class="panel-sub">Automatically routes around outages without ever downgrading your model</span>
+              </div>
+              <div class="panel-head-right">
+                <span class="tag t-online" id="breakerStatusBadge">All Circuits Closed</span>
+                <button class="btn btn-sm" onclick="resetBreakers()">Reset Breakers</button>
+              </div>
             </div>
-            <div class="toggle-pill" onclick="toggleAutoStart()">
-              <div class="switch" id="swAutoStart"></div>
-              <span id="lblAutoStart">Off</span>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Auto-Failover Across Backup Providers</div>
+                <div class="sys-desc">When the primary provider fails with 5xx, 429, or network timeout, automatically try healthy backups in your Failover Queue.</div>
+              </div>
+              <div class="toggle-pill" onclick="toggleBoolSetting('auto_failover')">
+                <div class="switch on" id="swAutoFailover"></div>
+                <span id="lblAutoFailover">Enabled</span>
+              </div>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Strict Model Lock (No Silent Downgrades)</div>
+                <div class="sys-desc">Only fails over to backup providers that carry the exact same requested model (e.g., if only 1 provider has gpt-6.3-astra, it will NEVER shift to a worse model).</div>
+              </div>
+              <div class="toggle-pill" onclick="toggleBoolSetting('strict_model_failover')">
+                <div class="switch on" id="swStrictModel"></div>
+                <span id="lblStrictModel">Strict</span>
+              </div>
+            </div>
+            <div class="sys-row" style="flex-direction:column;align-items:stretch;gap:8px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div class="sys-info">
+                  <div class="sys-title">Failover Priority Queue</div>
+                  <div class="sys-desc">Order of backup providers checked when the active provider trips or goes down. Leave empty to auto-check all keyed providers carrying the same model.</div>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center">
+                  <select class="limit-select" id="addQueueSelect" style="min-width:160px"></select>
+                  <button class="btn btn-sm" onclick="addToFailoverQueue()">+ Add Backup</button>
+                </div>
+              </div>
+              <div class="queue-list" id="failoverQueueList"></div>
+            </div>
+            <div class="settings-grid" style="padding-top:8px">
+              <div class="field"><label>Circuit Breaker Failure Threshold (consecutive errors)</label><input id="setBreakerThreshold" type="number" min="1" max="20" /></div>
+              <div class="field"><label>Circuit Breaker Cooldown (seconds)</label><input id="setBreakerCooldown" type="number" min="10" max="600" /></div>
             </div>
           </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Auto-Updates (GitHub Releases)</div>
-              <div class="sys-desc">Checks GitHub Releases, verifies <code>SHA256SUMS.txt</code>, and updates Exo Switch cleanly in place on Windows &amp; Linux.</div>
+
+          <!-- Smart Model Fallback Upgrader -->
+          <div class="panel" id="upgraderPanel" data-part="upgrades">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Model upgrades</h3>
+                <span class="panel-sub">Optionally upgrade weaker or subagent model calls (Haiku, Mini, Nano, Flash) to flagship models before routing</span>
+              </div>
+              <div class="panel-head-right">
+                <span class="tag t-muted" id="upgraderStatusBadge">Optional · Off</span>
+                <div class="toggle-pill" onclick="toggleBoolSetting('model_upgrader_enabled')">
+                  <div class="switch" id="swModelUpgrader"></div>
+                  <span id="lblModelUpgrader">Off</span>
+                </div>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <input id="setUpdateRepo" type="text" placeholder="owner/exo-switch" onkeydown="if(event.key==='Enter'){event.preventDefault();saveUpdateRepo();}" style="width:195px;padding:7px 11px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-1);font-size:12px;font-family:var(--mono)" />
-              <button class="btn btn-sm" onclick="saveUpdateRepo()">Save</button>
-              <button class="btn btn-sm btn-primary" onclick="openUpdateModal(true)">Check Updates</button>
+
+            <div class="upg-body">
+              <div class="upg-presets">
+                <span class="upg-presets-lbl">Quick Presets:</span>
+                <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('gpt_mini')">+ GPT Mini / Nano</button>
+                <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('claude_haiku')">+ Claude Haiku</button>
+                <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('gemini_flash')">+ Gemini Flash / Lite</button>
+                <button type="button" class="btn btn-sm upg-preset-btn" onclick="addUpgraderPreset('all_weak')">+ All Weak / Fast Models</button>
+              </div>
+
+              <div class="upg-rules-list" id="upgraderRulesList"></div>
+
+              <div class="upg-editor" id="upgraderEditor">
+                <div class="upg-editor-grid">
+                  <div class="field">
+                    <label>Rule Name (optional)</label>
+                    <input id="upgName" type="text" placeholder="e.g. Upgrade Haiku Subagents" />
+                  </div>
+                  <div class="field">
+                    <label>Match Pattern (globs <code>*</code>, commas, or <code>re:regex</code>)</label>
+                    <input id="upgPattern" type="text" placeholder="claude-*-haiku*, claude-haiku-*" />
+                  </div>
+                  <div class="field">
+                    <label>Upgrade Target Strategy</label>
+                    <select id="upgTargetMode" class="limit-select" onchange="onUpgraderTargetModeChange()">
+                      <option value="auto:same-family">Auto · Same-Family Flagship (Recommended)</option>
+                      <option value="auto">Auto · Provider Best Flagship</option>
+                      <option value="explicit">Specific Model ID...</option>
+                    </select>
+                  </div>
+                  <div class="field" id="upgExplicitWrap" style="display:none">
+                    <label>Target Flagship Model ID</label>
+                    <input id="upgExplicitModel" type="text" list="upgModelDatalist" placeholder="e.g. claude-opus-4-6 or gpt-6.3-astra" />
+                    <datalist id="upgModelDatalist"></datalist>
+                  </div>
+                  <div class="field">
+                    <label>Provider Scope</label>
+                    <select id="upgProviderScope" class="limit-select"></select>
+                  </div>
+                </div>
+                <div class="upg-editor-foot">
+                  <label class="upg-chk">
+                    <input type="checkbox" id="upgSmartFallback" checked />
+                    <span>Smart Fallback (if explicit target is missing/failed on provider, fall back to best live model)</span>
+                  </label>
+                  <div class="upg-editor-actions">
+                    <button type="button" class="btn btn-sm btn-ghost" id="upgCancelEditBtn" style="display:none" onclick="cancelEditUpgraderRule()">Cancel</button>
+                    <button type="button" class="btn btn-sm btn-primary" id="upgSaveRuleBtn" onclick="saveUpgraderRule()">+ Add Upgrade Rule</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="upg-sim">
+                <span class="upg-sim-lbl">Live Rule Simulator</span>
+                <input id="upgTestInput" type="text" placeholder="Type any model (e.g. claude-haiku-4-5-20251001, gpt-5-mini)..." onkeydown="if(event.key==='Enter')runUpgraderTest()" />
+                <select id="upgTestProvider" class="limit-select"></select>
+                <button type="button" class="btn btn-sm" onclick="runUpgraderTest()">Test Rule</button>
+                <div class="upg-sim-result" id="upgTestResult"></div>
+              </div>
             </div>
           </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Environment Conflict Scanner</div>
-              <div class="sys-desc" id="envConflictSummary">Checks User env vars for stale <code>OPENAI_BASE_URL</code> or <code>ANTHROPIC_BASE_URL</code> overrides hijacking your tools.</div>
+
+          <!-- Silent Compaction -->
+          <div class="panel" data-part="compaction">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Long chats</h3>
+                <span class="panel-sub">Lossless prefix-cached history folding, mid-chat decrypt repair, UUIDv7 session rotation &amp; compact fallback</span>
+              </div>
+              <div class="panel-head-right">
+                <span class="tag t-online" id="sfModeBadge">Auto · Silent</span>
+                <span class="tag t-muted" id="sfStatsBadge">0 folded · 0 repairs · 0 rotated</span>
+              </div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-sm" onclick="scanEnvConflicts()">Scan Conflicts</button>
-              <button class="btn btn-danger btn-sm" id="btnClearConflicts" style="display:none" onclick="clearEnvConflicts()">Clear Conflicts</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;padding:12px 18px 0">
+              <button type="button" class="btn btn-sm" onclick="applySessionPreset('auto', 0, 20, 0)">Smart Auto (Zero-Touch)</button>
+              <button type="button" class="btn btn-sm" onclick="applySessionPreset('auto', 85, 20, 0)">Long-Thread Safe (Fold @ 85)</button>
+              <button type="button" class="btn btn-sm" onclick="applySessionPreset('windowed', 45, 12, 80)">Tight Window (Fold @ 45)</button>
+            </div>
+            <div class="settings-grid">
+              <div class="field">
+                <label for="setSfMode">Silent Compaction Mode</label>
+                <select id="setSfMode" class="limit-select">
+                  <option value="auto">Auto · Zero-Touch + Reactive Compaction (Recommended)</option>
+                  <option value="windowed">Windowed · Bucketed Prefix Fold (Cache-Safe)</option>
+                  <option value="maximal">Maximal · Fold All Completed Prior Turns</option>
+                  <option value="off">Off (Disabled)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setTurnMax">Proactive Fold Threshold (model turns, 0 = auto @ 86)</label>
+                <input id="setTurnMax" type="number" min="0" max="500" />
+              </div>
+              <div class="field">
+                <label for="setTurnKeep">Keep Recent Native Turns</label>
+                <input id="setTurnKeep" type="number" min="0" max="200" />
+              </div>
+              <div class="field">
+                <label for="setSessionRotate">Proactive Session Rotation (requests, 0 = reactive)</label>
+                <input id="setSessionRotate" type="number" min="0" max="1000" />
+              </div>
+            </div>
+            <div class="sys-row" style="border-top:1px solid var(--line);margin-top:4px">
+              <div class="sys-info">
+                <div class="sys-title">Auto-Compact Escalation (<code>/v1/responses/compact</code>)</div>
+                <div class="sys-desc">Only if lossless folding still hits a hard context or turn ceiling, call upstream compaction (cached per prefix) and retry once.</div>
+              </div>
+              <button class="toggle-pill" type="button" role="switch" aria-label="Auto-Compact Escalation" aria-checked="true" onclick="toggleBoolSetting('session_compact_fallback')">
+                <span class="switch on" id="swSfCompact"></span>
+                <span id="lblSfCompact">On</span>
+              </button>
             </div>
           </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">CC Switch Migration &amp; Compatibility</div>
-              <div class="sys-desc" id="ccSwitchStatusText">Migrate providers, mirror endpoints, failover queue, and usage history from <code>~/.cc-switch/cc-switch.db</code> or CC Switch JSON.</div>
+
+          <!-- Proxy Engine Settings -->
+          <div class="panel" data-part="proxy">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Requests</h3>
+              </div>
+              <div class="panel-head-right">
+                <span class="tag t-online">Fallback blocker: active</span>
+                <span class="tag t-muted" id="engineUpgraderTag">Model Upgrader: Off</span>
+                <span class="tag t-muted">Protocol Bridge: Auto</span>
+                <button class="btn btn-sm" onclick="openTraceModal()">View Trace Log</button>
+              </div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-sm" id="btnImportCcDb" onclick="importCcSwitchDb()">Import CC Switch DB</button>
-              <button class="btn btn-sm" onclick="document.getElementById('ccImportJsonInput').click()">Import CC Switch JSON</button>
-              <button class="btn btn-sm" onclick="exportCcSwitch(false)">Export CC Switch (No Keys)</button>
-              <button class="btn btn-sm" onclick="exportCcSwitch(true)">Export CC Switch (With Keys)</button>
-              <input type="file" id="ccImportJsonInput" accept=".json" style="display:none" onchange="importCcSwitchJsonFile(this)" />
+            <div class="settings-grid">
+              <div class="field"><label for="setBlockedModels">Additional blocked model IDs</label>
+                <textarea id="setBlockedModels" rows="2" maxlength="25800" placeholder="One exact model ID per line"></textarea>
+                <small>Luna remains blocked. Turn off block notifications in Notices for silent enforcement.</small></div>
+              <div class="field"><label>Key Cooldown (seconds)</label><input id="setCooldown" type="number" min="5" max="600" /></div>
+              <div class="field"><label>Max Retries</label><input id="setRetries" type="number" min="1" max="50" /></div>
             </div>
           </div>
-          <div class="sys-row">
-            <div class="sys-info">
-              <div class="sys-title">Config Export, Import & Presets</div>
-              <div class="sys-desc">Safe Export strips all API keys by default so you can share your provider setup with friends risk-free.</div>
+
+          <div class="panel" data-part="privacy">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Privacy</h3>
+              </div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-sm" onclick="exportConfig(false)">Safe Export (No Keys)</button>
-              <button class="btn btn-sm" onclick="exportConfig(true)">Backup (With Keys)</button>
-              <button class="btn btn-sm" onclick="document.getElementById('importFileInput').click()">Import JSON</button>
-              <button class="btn btn-ghost btn-sm" onclick="restorePresets()">Restore Default Presets</button>
-              <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="importConfigFile(this)" />
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Privacy Guard</div>
+                <div class="sys-desc">Hide common keys, bearer tokens and email addresses in prompts. Restore exact placeholders in reply text, never in tool arguments.</div>
+              </div>
+              <button class="toggle-pill" type="button" role="switch" aria-label="Privacy Guard" aria-checked="false" onclick="toggleBoolSetting('privacy_filter_enabled')">
+                <span class="switch" id="swPrivacy"></span>
+                <span id="lblPrivacy">Off</span>
+              </button>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Decacher</div>
+                <div class="sys-desc">Use a fresh cache key on Responses requests. This can increase costs and quota usage. Providers may still cache prompts.</div>
+              </div>
+              <button class="toggle-pill" type="button" role="switch" aria-label="Decacher" aria-checked="false" onclick="toggleBoolSetting('decacher_enabled')">
+                <span class="switch" id="swDecacher"></span>
+                <span id="lblDecacher">Off</span>
+              </button>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Runaway reasoning guard</div>
+                <div class="sys-desc">Stops repeated empty reasoning on native Responses streams. A stopped stream is not replayed.</div>
+              </div>
+              <span class="tag">Always on</span>
+            </div>
+          </div>
+          <div class="panel" data-part="system">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Startup and updates</h3>
+              </div>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Start on Login (Minimized to System Tray)</div>
+                <div class="sys-desc">Automatically launches Exo Switch silently in the background when you sign in.</div>
+              </div>
+              <div class="toggle-pill" onclick="toggleAutoStart()">
+                <div class="switch" id="swAutoStart"></div>
+                <span id="lblAutoStart">Off</span>
+              </div>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Auto-Updates (GitHub Releases)</div>
+                <div class="sys-desc">Checks GitHub Releases, verifies <code>SHA256SUMS.txt</code>, and updates Exo Switch cleanly in place on Windows &amp; Linux.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <input id="setUpdateRepo" type="text" placeholder="owner/exo-switch" onkeydown="if(event.key==='Enter'){event.preventDefault();saveUpdateRepo();}" style="width:195px;padding:7px 11px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-1);font-size:12px;font-family:var(--mono)" />
+                <button class="btn btn-sm" onclick="saveUpdateRepo()">Save</button>
+                <button class="btn btn-sm btn-primary" onclick="openUpdateModal(true)">Check Updates</button>
+              </div>
+            </div>
+          </div>
+          <div class="panel" data-part="backup">
+            <div class="panel-head">
+              <div class="panel-head-left">
+                <h3>Backup and import</h3>
+              </div>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">Config Export, Import & Presets</div>
+                <div class="sys-desc">Safe Export strips all API keys by default so you can share your provider setup with friends risk-free.</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm" onclick="exportConfig(false)">Safe Export (No Keys)</button>
+                <button class="btn btn-sm" onclick="exportConfig(true)">Backup (With Keys)</button>
+                <button class="btn btn-sm" onclick="document.getElementById('importFileInput').click()">Import JSON</button>
+                <button class="btn btn-ghost btn-sm" onclick="restorePresets()">Restore Default Presets</button>
+                <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="importConfigFile(this)" />
+              </div>
+            </div>
+            <div class="sys-row">
+              <div class="sys-info">
+                <div class="sys-title">CC Switch Migration &amp; Compatibility</div>
+                <div class="sys-desc" id="ccSwitchStatusText">Migrate providers, mirror endpoints, failover queue, and usage history from <code>~/.cc-switch/cc-switch.db</code> or CC Switch JSON.</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm" id="btnImportCcDb" onclick="importCcSwitchDb()">Import CC Switch DB</button>
+                <button class="btn btn-sm" onclick="document.getElementById('ccImportJsonInput').click()">Import CC Switch JSON</button>
+                <button class="btn btn-sm" onclick="exportCcSwitch(false)">Export CC Switch (No Keys)</button>
+                <button class="btn btn-sm" onclick="exportCcSwitch(true)">Export CC Switch (With Keys)</button>
+                <input type="file" id="ccImportJsonInput" accept=".json" style="display:none" onchange="importCcSwitchJsonFile(this)" />
+              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
+    <section id="view-chats" class="view"></section>
+    <section id="view-tools" class="view"></section>
     <section id="view-dubias" class="view"></section>
 
     <section id="view-changelog" class="view">
@@ -2262,6 +1997,10 @@
 <script src="/_ui/exa.js"></script>
 <script src="/_ui/fx.js"></script>
 <script src="/_ui/dubias.js"></script>
+<script src="/_ui/usage.js"></script>
+<script src="/_ui/settings.js"></script>
+<script src="/_ui/chats.js"></script>
+<script src="/_ui/tools.js"></script>
 <script>
 const ACCENTS = ['#E86A33','#22C55E','#38BDF8','#60A5FA','#818CF8','#A855F7','#F43F5E','#EAB308','#14B8A6'];
 let S = {
@@ -2366,8 +2105,10 @@ function switchView(name) {
   renderActiveView();
   if (name === 'tokens') fetchUsageAnalytics(false);
   if (name === 'changelog') Changelog.load();
-  if (name === 'wiring') { Context.refresh(); AppSettings.refresh(); }
+  if (name === 'apps') { Context.refresh(); AppSettings.refresh(); }
   if (name === 'dubias') Dubias.open();
+  if (name === 'chats') Chats.open();
+  if (name === 'tools') Tools.open();
   requestAnimationFrame(() => positionIndicator('navTabs', 'navIndicator', '.nav-tab.active'));
 }
 
@@ -2377,7 +2118,8 @@ function renderActiveView() {
   if (tab === 'providers') { renderProviderList(); renderInspector(); }
   else if (tab === 'traffic') { renderTraffic(); Relay.layout(); Relay.draw(); Load.refresh(); }
   else if (tab === 'tokens') renderTokens();
-  else if (tab === 'wiring') { renderSettings(); Context.render(); }
+  else if (tab === 'apps') { renderSettings(); Context.render(); }
+  else if (tab === 'settings') renderSettings();
 }
 
 function setFilter(f) {
@@ -2427,7 +2169,6 @@ function renderAll() {
   document.getElementById('gwText').textContent = S.enabled ? 'Proxy On' : 'Paused';
   document.getElementById('navProvCount').textContent = S.providers.length;
   document.getElementById('navReqCount').textContent = S.total_requests;
-  document.getElementById('navTokCount').textContent = fmtTok((S.total_input_tokens || 0) + (S.total_output_tokens || 0));
   document.getElementById('footerPath').textContent = S.codex_config_path || '~/.codex/config.toml';
 
   const btnAll = document.getElementById('btnTestAll');
@@ -2760,7 +2501,7 @@ function renderTraffic() {
 
   const items = (S.activity || []).slice(0, activityLimit);
   setHtml(document.getElementById('actBody'), items.length === 0
-    ? `<tr><td colspan="10" style="color:var(--text-3);text-align:center;padding:24px">No requests yet. Wire a tool in Wiring & Engine to start.</td></tr>`
+    ? `<tr><td colspan="10" style="color:var(--text-3);text-align:center;padding:24px">No requests yet. Connect an app on the Apps page to start.</td></tr>`
     : items.map(a => {
       const pending = !a.status;
       const stColor = pending ? '#FACC15' : (a.status === 200 ? '#4ADE80' : '#F87171');
@@ -2784,446 +2525,6 @@ function renderTraffic() {
     }).join(''));
 }
 
-const UA = {
-  source: '',
-  range: 'today',
-  start: '',
-  end: '',
-  provider: '',
-  model: '',
-  status: '',
-  metric: 'tokens',
-  tab: 'logs',
-  data: null,
-  calYear: new Date().getFullYear(),
-  calMonth: new Date().getMonth(),
-  pickStep: 0,
-  lastFetchAt: 0,
-};
-
-function fmtTokSmart(n) {
-  n = Number(n) || 0;
-  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
-  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-  return String(Math.round(n));
-}
-
-function fmtUsd(v) {
-  v = Number(v) || 0;
-  if (v === 0) return '$0.00';
-  if (v < 0.01) return '$' + v.toFixed(4);
-  if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return '$' + v.toFixed(2);
-}
-
-function toggleUaPop(id, ev) {
-  if (ev) ev.stopPropagation();
-  const target = document.getElementById(id);
-  const wasOpen = target && target.classList.contains('open');
-  closeUaPops();
-  if (target && !wasOpen) {
-    target.classList.add('open');
-    if (id === 'uaRangeDd') renderUaCalendar();
-  }
-}
-
-function closeUaPops() {
-  ['uaRangeDd', 'uaFilterDd'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.classList.remove('open');
-  });
-}
-
-document.addEventListener('click', (e) => {
-  ['uaRangeDd', 'uaFilterDd'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el && el.classList.contains('open') && !el.contains(e.target)) el.classList.remove('open');
-  });
-});
-
-function selectUaRange(r) {
-  UA.range = r;
-  UA.pickStep = 0;
-  document.querySelectorAll('#uaPresets .ua-preset-btn').forEach(b => b.classList.toggle('active', b.dataset.range === r));
-  const labels = { today: 'Today', '24h': 'Last 24 hours', '7d': 'Last 7 days', '14d': 'Last 14 days', '30d': 'Last 30 days', all: 'All Time' };
-  document.getElementById('uaRangeLabel').textContent = labels[r] || r;
-  closeUaPops();
-  fetchUsageAnalytics(true);
-}
-
-function shiftUaCal(delta) {
-  UA.calMonth += delta;
-  if (UA.calMonth < 0) { UA.calMonth = 11; UA.calYear--; }
-  if (UA.calMonth > 11) { UA.calMonth = 0; UA.calYear++; }
-  renderUaCalendar();
-}
-
-function pad2(n) { return String(n).padStart(2, '0'); }
-function isoDate(y, m, d) { return `${y}-${pad2(m + 1)}-${pad2(d)}`; }
-
-function renderUaCalendar() {
-  const names = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  document.getElementById('uaCalTitle').textContent = `${names[UA.calMonth]} ${UA.calYear}`;
-  const first = new Date(UA.calYear, UA.calMonth, 1);
-  const startDow = first.getDay();
-  const daysInMonth = new Date(UA.calYear, UA.calMonth + 1, 0).getDate();
-  const prevDays = new Date(UA.calYear, UA.calMonth, 0).getDate();
-  const sEl = document.getElementById('uaStartDate');
-  const eEl = document.getElementById('uaEndDate');
-  if (!UA.start && UA.data?.start_date) UA.start = UA.data.start_date;
-  if (!UA.end && UA.data?.end_date) UA.end = UA.data.end_date;
-  if (sEl) sEl.value = UA.start || '';
-  if (eEl) eEl.value = UA.end || '';
-
-  let html = '';
-  for (let i = startDow - 1; i >= 0; i--) {
-    html += `<button class="ua-day muted" type="button" disabled>${prevDays - i}</button>`;
-  }
-  for (let d = 1; d <= daysInMonth; d++) {
-    const iso = isoDate(UA.calYear, UA.calMonth, d);
-    const isSel = iso === UA.start || iso === UA.end;
-    const inRng = UA.start && UA.end && iso > UA.start && iso < UA.end;
-    html += `<button class="ua-day ${isSel ? 'sel' : (inRng ? 'in-range' : '')}" type="button" onclick="pickUaDay('${iso}')">${d}</button>`;
-  }
-  document.getElementById('uaCalDays').innerHTML = html;
-}
-
-function pickUaDay(iso) {
-  if (UA.pickStep === 0 || !UA.start || iso < UA.start) {
-    UA.start = iso; UA.end = iso; UA.pickStep = 1;
-  } else {
-    UA.end = iso; UA.pickStep = 0;
-  }
-  renderUaCalendar();
-}
-
-function onUaDateInputChange() {
-  UA.start = document.getElementById('uaStartDate').value;
-  UA.end = document.getElementById('uaEndDate').value || UA.start;
-  renderUaCalendar();
-}
-
-function applyUaCustomRange() {
-  if (!UA.start) return;
-  UA.range = 'custom';
-  if (!UA.end) UA.end = UA.start;
-  document.querySelectorAll('#uaPresets .ua-preset-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('uaRangeLabel').textContent = UA.start === UA.end ? UA.start : `${UA.start} → ${UA.end}`;
-  closeUaPops();
-  fetchUsageAnalytics(true);
-}
-
-function drillUaDay(iso) {
-  UA.range = 'custom';
-  UA.start = iso;
-  UA.end = iso;
-  document.querySelectorAll('#uaPresets .ua-preset-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('uaRangeLabel').textContent = iso;
-  fetchUsageAnalytics(true);
-}
-
-function applyUaFilters() {
-  UA.source = document.getElementById('uaSourceFilter').value || '';
-  UA.provider = document.getElementById('uaProvFilter').value || '';
-  UA.model = document.getElementById('uaModelFilter').value || '';
-  UA.status = document.getElementById('uaStatusFilter').value || '';
-  const active = !!(UA.source || UA.provider || UA.model);
-  document.getElementById('uaFilterBtn').classList.toggle('active', active);
-  document.getElementById('uaFilterLabel').textContent = active
-    ? [UA.source, UA.provider, UA.model].filter(Boolean).join(' · ')
-    : 'App / Provider / Model';
-  fetchUsageAnalytics(true);
-}
-
-function clearUaFilters() {
-  UA.source = ''; UA.provider = ''; UA.model = '';
-  document.getElementById('uaSourceFilter').value = '';
-  document.getElementById('uaProvFilter').value = '';
-  document.getElementById('uaModelFilter').value = '';
-  document.getElementById('uaFilterBtn').classList.remove('active');
-  document.getElementById('uaFilterLabel').textContent = 'App / Provider / Model';
-  closeUaPops();
-  fetchUsageAnalytics(true);
-}
-
-function setUaMetric(m) {
-  UA.metric = m;
-  document.querySelectorAll('.ua-kpi-tab').forEach(b => b.classList.toggle('active', b.dataset.metric === m));
-  renderUaViz();
-}
-
-function setUaTab(t) {
-  UA.tab = t;
-  document.querySelectorAll('.ua-tab').forEach(b => b.classList.toggle('active', b.dataset.uatab === t));
-  renderUaTable();
-}
-
-async function forceUaSync() {
-  const btn = document.getElementById('uaSyncBtn');
-  btn.classList.add('ua-spinning');
-  document.getElementById('uaSyncLabel').textContent = 'Syncing logs...';
-  try {
-    const r = await fetch('/_api/usage-sync', { method: 'POST' });
-    const d = await r.json();
-    toast(`Synced ${d.files_scanned || 0} log files (${fmtTokExact(d.total_events || 0)} events)`);
-  } catch {}
-  btn.classList.remove('ua-spinning');
-  await fetchUsageAnalytics(true);
-}
-
-async function fetchUsageAnalytics(force = false) {
-  const now = Date.now();
-  if (!force && now - UA.lastFetchAt < 2500) return;
-  UA.lastFetchAt = now;
-  const qs = new URLSearchParams({ range: UA.range });
-  if (UA.range === 'custom' && UA.start) {
-    qs.set('start', UA.start);
-    qs.set('end', UA.end || UA.start);
-  }
-  if (UA.source) qs.set('source', UA.source);
-  if (UA.provider) qs.set('provider', UA.provider);
-  if (UA.model) qs.set('model', UA.model);
-  if (UA.status) qs.set('status', UA.status);
-  try {
-    const r = await fetch('/_api/usage-analytics?' + qs.toString());
-    const d = await r.json();
-    if (d && d.ok) {
-      UA.data = d;
-      renderTokens();
-    }
-  } catch {}
-}
-
-function metricValueOf(b, metric) {
-  if (metric === 'cost') return Number(b.cost || 0);
-  if (metric === 'requests') return Number(b.requests || 0);
-  if (metric === 'cache') return Number(b.cache_hit_rate || 0);
-  return Number(b.tokens || 0);
-}
-
-function fmtMetricAxis(v, metric) {
-  if (metric === 'cost') return v >= 10 ? '$' + Math.round(v) : '$' + v.toFixed(2);
-  if (metric === 'cache') return Math.round(v) + '%';
-  return fmtTokSmart(v);
-}
-
-function renderTokens() {
-  const d = UA.data;
-  if (!d) return;
-  const s = d.summary || {};
-
-  document.getElementById('navTokCount').textContent = fmtTokSmart(s.total_tokens || 0);
-  document.getElementById('uaKpiCost').textContent = fmtUsd(s.total_cost || 0);
-  document.getElementById('uaKpiCostSub').textContent = s.unpriced_tokens ? `${fmtTokSmart(s.unpriced_tokens)} tokens have no price` : s.avg_ttft_ms ? `First token in ${s.avg_ttft_ms >= 1000 ? (s.avg_ttft_ms / 1000).toFixed(1) + 's' : s.avg_ttft_ms + 'ms'}` : 'At list API prices';
-  document.getElementById('uaKpiReqs').textContent = fmtTokExact(s.total_requests || 0);
-  document.getElementById('uaKpiReqsSub').textContent = `${s.success_rate ?? 100}% success · ${s.failed_requests || 0} failed`;
-  document.getElementById('uaKpiTok').textContent = fmtTokSmart(s.total_tokens || 0);
-  document.getElementById('uaKpiTokSub').textContent = `Fresh ${fmtTokSmart(s.fresh_input || 0)} · Out ${fmtTokSmart(s.output_tokens || 0)}`;
-  document.getElementById('uaKpiCache').textContent = `${Number(s.cache_hit_rate || 0).toFixed(1)}%`;
-  document.getElementById('uaKpiCacheSub').textContent = `${fmtTokSmart(s.cached_input || 0)} cached tokens`;
-
-  if (d.sync?.synced_at) {
-    document.getElementById('uaSyncLabel').textContent = `Synced ${d.sync.synced_at}`;
-  }
-
-  // Populate filter dropdowns without losing current selection
-  const pSel = document.getElementById('uaProvFilter');
-  const mSel = document.getElementById('uaModelFilter');
-  const provOpts = d.filter_options?.providers || [];
-  const modOpts = d.filter_options?.models || [];
-  document.getElementById('uaSourceFilter').innerHTML = '<option value="">All Apps</option>' + (d.filter_options?.sources || []).map(x => `<option value="${esc(x)}" ${x === UA.source ? 'selected' : ''}>${esc(x)}</option>`).join('');
-  pSel.innerHTML = '<option value="">All Providers</option>' + provOpts.map(x => `<option value="${esc(x)}" ${x === UA.provider ? 'selected' : ''}>${esc(x)}</option>`).join('');
-  mSel.innerHTML = '<option value="">All Models</option>' + modOpts.map(x => `<option value="${esc(x)}" ${x === UA.model ? 'selected' : ''}>${esc(x)}</option>`).join('');
-
-  document.getElementById('uaCntLogs').textContent = fmtTokExact(s.total_requests || 0);
-  document.getElementById('uaCntSources').textContent = (d.sources || []).length;
-  document.getElementById('uaCntProvs').textContent = (d.providers || []).length;
-  document.getElementById('uaCntModels').textContent = (d.models || []).length;
-
-  renderUaViz();
-  renderUaTable();
-}
-
-function renderUaViz() {
-  const d = UA.data;
-  if (!d) return;
-  const buckets = d.buckets || [];
-  const metric = UA.metric;
-  const mode = d.chart_mode || 'hourly';
-  const mTitle = { cost: 'Estimated cost', requests: 'Requests', tokens: 'Tokens', cache: 'Cache hit rate' }[metric] || 'Tokens';
-  document.getElementById('useGrid').classList.toggle('year', mode === 'heatmap');
-  document.getElementById('uaStageTitle').textContent = `${mTitle} ${mode === 'heatmap' ? 'over the last year' : mode === 'hourly' ? 'per hour' : 'per day'}`;
-  renderUaArt(d);
-  document.getElementById('uaStageMeta').textContent = mode === 'heatmap'
-    ? `${d.start_date} – ${d.end_date} · ${fmtTokSmart(d.summary?.total_tokens || 0)} tokens · Select a day to open it`
-    : `${d.start_date}${d.end_date && d.end_date !== d.start_date ? ' – ' + d.end_date : ''} · ${d.sync?.files_scanned || 0} log files synced`;
-
-  const el = document.getElementById('uaVizContainer');
-  if (mode === 'heatmap') {
-    const vals = buckets.map(b => metricValueOf(b, metric));
-    const maxV = Math.max(0.0001, ...vals);
-    const pal = ['#222', '#4a4a4a', '#7d7d7d', '#b8b8b8', '#fafafa'];
-    const months = ['<span></span>'];
-    for (let w = 0; w < 53; w++) {
-      const idx = w * 7;
-      const b = buckets[idx];
-      months.push(`<span>${b && b.month ? esc(b.month) : ''}</span>`);
-    }
-    const cells = buckets.map(b => {
-      const v = metricValueOf(b, metric);
-      let lvl = 0;
-      if (v > 0) {
-        const r = v / maxV;
-        lvl = r > 0.72 ? 4 : r > 0.42 ? 3 : r > 0.16 ? 2 : 1;
-      }
-      const tip = `${b.label} · ${fmtTokSmart(b.tokens)} tokens · ${fmtTokExact(b.requests)} reqs · ${fmtUsd(b.cost)} · ${Number(b.cache_hit_rate||0).toFixed(1)}% cache`;
-      return `<div class="ua-hm-cell" style="background:${pal[lvl]}" title="${esc(tip)}" onclick="drillUaDay('${esc(b.key)}')"></div>`;
-    }).join('');
-    el.innerHTML = `<div class="ua-hm-wrap">
-      <div class="ua-hm-months">${months.join('')}</div>
-      <div class="ua-hm-body">
-        <div class="ua-hm-dows"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span></div>
-        <div class="ua-hm-grid">${cells}</div>
-      </div>
-      <div class="ua-hm-legend">
-        <span>Less</span>
-        ${pal.map(c => `<span class="ua-hm-sw" style="background:${c}"></span>`).join('')}
-        <span>More</span>
-      </div>
-    </div>`;
-    return;
-  }
-
-  const fmt = metric === 'cost' ? fmtUsd : metric === 'cache' ? (v => `${Math.round(v * 10) / 10}%`) : metric === 'requests' ? fmtTokExact : fmtTokSmart;
-  Ribbon.update(buckets.map(b => ({
-    key: b.key, label: b.label, value: metricValueOf(b, metric),
-    note: metric === 'tokens' ? `${fmtTokSmart(b.output_tokens)} out, ${Math.round(b.cache_hit_rate || 0)}% cached` : `${fmtTokSmart(b.tokens)} tokens, ${fmtTokExact(b.requests)} requests`,
-  })), fmt, mode === 'daily' ? drillUaDay : null, `${metric}|${d.start_date}|${d.end_date}`);
-}
-
-// Small pictures inside the usage tiles
-function renderUaArt(d) {
-  const s = d.summary || {}, el = id => document.getElementById(id);
-  const buckets = (d.buckets || []).slice(-53);
-  const bars = key => {
-    const v = buckets.map(b => Number(b[key]) || 0), max = Math.max(...v, 0);
-    return `<span class="art-bars">${v.map(x => `<i style="height:${max ? Math.max(4, x / max * 100) : 4}%" ${x && x === max ? 'class="hi"' : ''}></i>`).join('')}</span>`;
-  };
-  const split = parts => {
-    const sum = parts.reduce((a, p) => a + p[1], 0) || 1;
-    return `<span class="art-split">${parts.filter(p => p[1]).map(p => `<i style="flex:${p[1] / sum};background:${p[2]}"></i>`).join('') || '<i style="flex:1;background:#2a2a2a"></i>'}</span>
-      <span class="art-key">${parts.map(p => `<span><i style="background:${p[2]}"></i>${p[0]}</span>`).join('')}</span>`;
-  };
-  setHtml(el('artCost'), bars('cost'));
-  setHtml(el('artReqs'), split([['OK', (s.total_requests || 0) - (s.failed_requests || 0), '#fafafa'], ['Failed', s.failed_requests || 0, '#f87171']]));
-  setHtml(el('artTok'), split([['Fresh', s.fresh_input || 0, '#fafafa'], ['Cached', s.cached_input || 0, '#8a8a8a'], ['Output', s.output_tokens || 0, '#4f4f4f']]));
-  setHtml(el('artCache'), bars('cache_hit_rate'));
-  const rank = (rows, name) => {
-    const max = rows[0]?.tokens || 1;
-    return rows.slice(0, 5).map(r => `<div class="rank-row"><span title="${esc(r[name])}">${name === 'model' ? modelLabel(r[name], 15) : esc(r[name])}</span><span>${fmtTokSmart(r.tokens)} · ${fmtUsd(r.cost)}</span><div class="bar"><i style="transform:scaleX(${r.tokens / max})"></i></div></div>`).join('')
-      || '<div class="card-sub">Nothing in this period.</div>';
-  };
-  setHtml(el('rankModels'), rank(d.models || [], 'model'));
-  setHtml(el('rankProviders'), rank(d.providers || [], 'provider'));
-}
-
-function renderUaTable() {
-  const d = UA.data;
-  if (!d) return;
-  const thead = document.getElementById('uaThead');
-  const tbody = document.getElementById('uaTbody');
-
-  if (UA.tab === 'logs') {
-    thead.innerHTML = '<tr><th>Time</th><th>Source</th><th>Provider</th><th>Model</th><th>Est. Cost</th><th>Fresh Input</th><th>Output</th><th>Cache Hit</th><th>First Token</th></tr>';
-    const logs = d.logs || [];
-    tbody.innerHTML = logs.length === 0
-      ? '<tr><td colspan="9" style="color:var(--text-3);text-align:center;padding:24px">No requests found in this timeframe.</td></tr>'
-      : logs.map(r => {
-        const sc = r.source === 'Exo Proxy' ? 'src-proxy' : (r.source === 'Claude' ? 'src-claude' : '');
-        const ttft = r.ttft_ms ? (r.ttft_ms >= 1000 ? (r.ttft_ms / 1000).toFixed(1) + 's' : r.ttft_ms + 'ms') : '—';
-        return `<tr>
-          <td style="color:var(--text-2)" title="${esc(r.date)}">${esc(r.time)}</td>
-          <td><span class="ua-src-pill ${sc}">${esc(r.source)}</span></td>
-          <td>${esc(r.provider)}</td>
-          <td>${esc(r.model)}</td>
-          <td style="color:#FBBF24;font-weight:600">${fmtUsd(r.cost)}</td>
-          <td style="color:#38BDF8" title="${fmtTokExact(r.fresh_input)}">${fmtTokSmart(r.fresh_input)}</td>
-          <td style="color:var(--text)" title="${fmtTokExact(r.output_tokens)}">${fmtTokSmart(r.output_tokens)}</td>
-          <td style="color:#34D399" title="${fmtTokExact(r.cached_input)}">${r.cached_input ? fmtTokSmart(r.cached_input) : '—'}</td>
-          <td style="color:var(--text-2)">${ttft}</td>
-        </tr>`;
-      }).join('');
-    return;
-  }
-
-  if (UA.tab === 'providers' || UA.tab === 'sources') {
-    const what = UA.tab === 'sources' ? 'source' : 'provider';
-    thead.innerHTML = `<tr><th>${what === 'source' ? 'App' : 'Provider'}</th><th>Requests</th><th>Est. Cost</th><th>Fresh Input</th><th>Cached</th><th>Output</th><th>Total Tokens</th><th>Cache Hit</th></tr>`;
-    const rows = d[what + 's'] || [];
-    tbody.innerHTML = rows.length === 0
-      ? '<tr><td colspan="8" style="color:var(--text-3);text-align:center;padding:24px">No usage in this timeframe.</td></tr>'
-      : rows.map(r => `<tr>
-        <td style="font-weight:600">${esc(r[what])}</td>
-        <td>${fmtTokExact(r.requests)}</td>
-        <td style="color:#FBBF24;font-weight:600">${fmtUsd(r.cost)}</td>
-        <td style="color:#38BDF8">${fmtTokSmart(r.fresh_input)}</td>
-        <td style="color:#34D399">${fmtTokSmart(r.cached_input)}</td>
-        <td>${fmtTokSmart(r.output_tokens)}</td>
-        <td style="font-weight:600">${fmtTokSmart(r.tokens)}</td>
-        <td style="color:#34D399">${Number(r.cache_hit_rate || 0).toFixed(1)}%</td>
-      </tr>`).join('');
-    return;
-  }
-
-  thead.innerHTML = '<tr><th>Model</th><th>Provider</th><th>Requests</th><th>Est. Cost</th><th>Fresh Input</th><th>Cached</th><th>Output</th><th>Total Tokens</th><th>Cache Hit</th><th>Price per 1M</th></tr>';
-  const rows = d.models || [];
-  tbody.innerHTML = rows.length === 0
-    ? '<tr><td colspan="10" style="color:var(--text-3);text-align:center;padding:24px">No model usage in this timeframe.</td></tr>'
-    : rows.map(r => `<tr>
-      <td style="font-weight:600">${esc(r.model)}</td>
-      <td style="color:var(--text-2)">${esc(r.provider)}</td>
-      <td>${fmtTokExact(r.requests)}</td>
-      <td style="color:#FBBF24;font-weight:600">${fmtUsd(r.cost)}</td>
-      <td style="color:#38BDF8">${fmtTokSmart(r.fresh_input)}</td>
-      <td style="color:#34D399">${fmtTokSmart(r.cached_input)}</td>
-      <td>${fmtTokSmart(r.output_tokens)}</td>
-      <td style="font-weight:600">${fmtTokSmart(r.tokens)}</td>
-      <td style="color:#34D399">${Number(r.cache_hit_rate || 0).toFixed(1)}%</td>
-      <td><button class="btn btn-sm" type="button" data-model="${esc(r.model)}" onclick="Prices.open(this.dataset.model)" title="Change the price of ${esc(r.model)}">${r.price ? `$${r.price[0]} in · $${r.price[1]} out${r.own_price ? ' · yours' : ''}` : 'Set price'}</button></td>
-    </tr>`).join('');
-}
-
-const Prices = {
-  model: '',
-  open(model) {
-    const row = (UA.data?.models || []).find(m => m.model === model) || {};
-    this.model = model;
-    byId('priceTitle').textContent = 'Price of ' + model;
-    byId('priceStatus').textContent = '';
-    byId('priceReset').hidden = !row.own_price;
-    for (let i = 0; i < 4; i++) byId('price' + i).value = row.price ? row.price[i] : '';
-    byId('priceDialog').showModal();
-  },
-  close() { byId('priceDialog').close(); },
-  save() { return this.send([0, 1, 2, 3].map(i => Number(byId('price' + i).value) || 0)); },
-  async send(price) {
-    try {
-      const r = await fetch('/_api/usage-prices', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ model: this.model, price })
-      });
-      const d = await r.json();
-      if (!d.ok) throw new Error(d.message);
-    } catch (e) {
-      byId('priceStatus').textContent = e.message || 'Could not save the price.';
-      return;
-    }
-    this.close();
-    toast(price ? 'Price saved' : 'Using the built-in price');
-    await fetchUsageAnalytics(true);
-  }
-};
-
 function applyMascotSetting() {
   const hide = !!S.settings.hide_mascot;
   const muted = !S.onboarding_seen || hide;
@@ -3245,7 +2546,7 @@ function applyMascotSetting() {
 function renderSettings() {
   if (S.local_url) applyMascotSetting();
   const st = S.settings || {};
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el && document.activeElement !== el) el.value = v ?? ''; };
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el && !SettingsPage.changed.has(id) && document.activeElement !== el) el.value = v ?? ''; };
   setVal('setBlockedModels', (st.blocked_models || []).join('\n'));
   setVal('setCooldown', st.cooldown_seconds);
   setVal('setRetries', st.max_retries);
@@ -3565,7 +2866,7 @@ async function setDefaultSelected() {
 
 async function deleteProviderById(pid, label) {
   if (!pid) return;
-  if (!confirm(`Remove provider '${label || pid}'? You can restore presets anytime in Wiring & Engine.`)) return;
+  if (!confirm(`Remove provider '${label || pid}'? You can restore presets anytime under Settings, Backup and import.`)) return;
   await fetch('/_api/provider/' + encodeURIComponent(pid), { method: 'DELETE' });
   toast('Removed ' + (label || pid));
   if (selectedPid === pid) { selectedPid = ''; hideToolResult(); }
@@ -3694,7 +2995,8 @@ async function saveSettings() {
   };
   const saved = await (await fetch('/_api/settings', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) })).json();
   if (!saved.ok) return toast(saved.message || 'Settings were not saved');
-  toast('Engine & Silent Compaction settings saved');
+  SettingsPage.saved();
+  toast('Settings saved');
   fetchState();
 }
 
@@ -4753,7 +4055,7 @@ function connectSSE() {
         if (typeof msg.data.decrypt_repairs === 'number') S.decrypt_repairs = msg.data.decrypt_repairs;
         if (typeof msg.data.session_rotations === 'number') S.session_rotations = msg.data.session_rotations;
         if (typeof msg.data.auto_compactions === 'number') S.auto_compactions = msg.data.auto_compactions;
-        if (document.body.dataset.tab === 'wiring') {
+        if (document.body.dataset.tab === 'settings') {
           const sfStats = document.getElementById('sfStatsBadge');
           if (sfStats) {
             const f = S.turns_folded || 0, d = S.decrypt_repairs || 0, r = S.session_rotations || 0, c = S.auto_compactions || 0;
@@ -4799,7 +4101,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape') {
     closeDrawer(); closeTraceModal(); closeUpdateModal(); finishGuide(); closeUaPops();
   } else if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const tabMap = { '1': 'providers', '2': 'traffic', '3': 'tokens', '4': 'dubias', '5': 'wiring', '6': 'changelog' };
+    const tabMap = { '1': 'providers', '2': 'apps', '3': 'traffic', '4': 'tokens', '5': 'chats', '6': 'tools', '7': 'dubias', '8': 'settings' };
     if (tabMap[e.key]) switchView(tabMap[e.key]);
   }
 });
@@ -4823,6 +4125,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 startComponents();
+attachUsage();
+SettingsPage.attach();
 fetchState();
 connectSSE();
 // Reading session logs is the slow part, so it waits until the window is up.

@@ -3,7 +3,8 @@
 //! every change is remembered so it can be undone.
 
 mod api;
-mod merge;
+mod draft;
+pub mod merge;
 mod models;
 mod strip;
 #[cfg(test)]
@@ -11,7 +12,8 @@ mod routing_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use api::{list, remove, set_models, undo};
+pub use api::{last_change, list, remove, set_models, undo, undo_last};
+pub use draft::{change, look, problem, Draft};
 pub use models::{all_listed, is_listed, models};
 
 use crate::config::{
@@ -52,7 +54,13 @@ pub const APPS: &[(&str, &str)] = &[
     ("qoder", "Qoder"),
 ];
 
+/// Undo steps for what is shared between apps are kept under this name.
+pub const SHARED: &str = "shared";
+
 fn label(app: &str) -> Result<&'static str, String> {
+    if app == SHARED {
+        return Ok("your shared tools");
+    }
     APPS.iter()
         .find(|(id, _)| *id == app)
         .map(|(_, name)| *name)

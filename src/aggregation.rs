@@ -36,7 +36,7 @@ pub fn parse(id: &str) -> Option<(&str, &str)> {
 }
 
 pub fn unavailable(id: &str) -> String {
-    format!("Exo no longer offers the model \"{id}\" to this app. Pick another model, or add it again under Wiring & Engine > App Settings.")
+    format!("Exo no longer offers the model \"{id}\" to this app. Pick another model, or add it again under Apps > App Settings.")
 }
 
 pub fn is_qualified(id: &str) -> bool {

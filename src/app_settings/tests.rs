@@ -21,6 +21,11 @@ const OVERRIDES: &[&str] = &[
     "DSH_HOME",
     "XDG_CONFIG_HOME",
     "CODEX_CLI_PATH",
+    "CLAUDE_CONFIG_DIR",
+    "KIMI_CODE_HOME",
+    "GROK_HOME",
+    "PI_CODING_AGENT_SESSION_DIR",
+    "XDG_DATA_HOME",
 ];
 
 /// Reruns the named test in a child with its own home folder.
@@ -85,6 +90,7 @@ fn own_settings(place: &Place) -> &'static str {
         (_, Format::Lines) => "# mine\nMY_VALUE=1\nGEMINI_MODEL=my-model\n",
         ("OPENAI_MODEL", Format::Var) => "my-model",
         (_, Format::Var) => "my-own-value",
+        (_, Format::Text) => "my own words\n",
     }
 }
 
@@ -231,7 +237,7 @@ fn edit_by_hand(place: &Place) {
         Format::Yaml if text.contains("\n- id:") => format!("{text}- id: added-by-hand\n  x: 1\n"),
         Format::Yaml => format!("{text}added_by_hand:\n  x: 1\n"),
         Format::Lines => format!("{text}ADDED_BY_HAND=1\n"),
-        Format::Var => return,
+        Format::Var | Format::Text => return,
     };
     place.write(Some(&edited)).unwrap();
 }
@@ -311,7 +317,7 @@ fn a_file_exo_cannot_read_is_never_overwritten() {
                     Format::Json => &[b"{\n // a comment\n \"a\": 1 }", b"[1]", b"\xff\xfe"],
                     Format::Toml => &[b"a = 1\nb = = 2\n", b"\xff\xfe"],
                     Format::Yaml | Format::Lines => &[b"\xff\xfe"],
-                    Format::Var => continue,
+                    Format::Var | Format::Text => continue,
                 };
                 for bytes in bad {
                     let home = fresh_profile();

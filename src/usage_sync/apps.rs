@@ -13,7 +13,7 @@ type Reader = fn(&Path, i64) -> Option<Vec<RawParsedEvent>>;
 
 const MAX_LOG_BYTES: u64 = 512 * 1024 * 1024;
 
-fn env_or(var: &str, fallback: PathBuf) -> PathBuf {
+pub fn env_or(var: &str, fallback: PathBuf) -> PathBuf {
     std::env::var_os(var).filter(|v| !v.is_empty()).map_or(fallback, PathBuf::from)
 }
 
@@ -79,7 +79,7 @@ pub fn signature(path: &Path) -> Option<(u64, u64)> {
     Some((mtime.max(wal_mtime), len + wal_len))
 }
 
-fn millis(v: &Value) -> Option<i64> {
+pub fn millis(v: &Value) -> Option<i64> {
     let n = v.as_i64().or_else(|| v.as_f64().map(|n| n as i64));
     n.map(|n| if n > 10_000_000_000 { n / 1000 } else { n })
         .or_else(|| DateTime::parse_from_rfc3339(v.as_str()?).ok().map(|t| t.timestamp()))
@@ -94,14 +94,15 @@ fn is_empty(e: &RawParsedEvent) -> bool {
 }
 
 /// Every whole JSON line. The last one may still be half written.
-fn json_lines(text: &str) -> impl Iterator<Item = Value> + '_ {
+pub fn json_lines(text: &str) -> impl Iterator<Item = Value> + '_ {
     text.lines().filter_map(|line| serde_json::from_str(line).ok())
 }
 
-/// DeepSeek Harness adds one compressed block per save; the last may be cut off.
-fn deepseek_text(path: &Path) -> Option<String> {
+/// A log as text, also when it is compressed. DeepSeek Harness adds one compressed
+/// block per save; the last may be cut off.
+pub fn plain_text(path: &Path) -> Option<String> {
     let raw = fs::read(path).ok()?;
-    if path.extension().is_none_or(|e| e != "zstd") {
+    if path.extension().is_none_or(|e| e != "zstd" && e != "zst") {
         return Some(String::from_utf8_lossy(&raw).into_owned());
     }
     let mut out = Vec::new();
@@ -118,7 +119,7 @@ fn deepseek_text(path: &Path) -> Option<String> {
 }
 
 fn deepseek(path: &Path, fallback: i64) -> Option<Vec<RawParsedEvent>> {
-    let text = deepseek_text(path)?;
+    let text = plain_text(path)?;
     let events = json_lines(&text).filter_map(|line| {
         let data = &line["data"];
         let (id, source) = match line["type"].as_str()? {
@@ -295,18 +296,18 @@ fn grok_host(path: &Path, fallback: i64) -> Option<Vec<RawParsedEvent>> {
 }
 
 /// Opens an app's database without ever changing it.
-fn open_read_only(path: &Path) -> Option<Connection> {
+pub fn open_read_only(path: &Path) -> Option<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let db = Connection::open_with_flags(path, flags).ok()?;
     db.busy_timeout(std::time::Duration::from_secs(2)).ok()?;
     Some(db)
 }
 
-fn rows(
+pub fn rows<T>(
     db: &Connection,
     sql: &str,
-    read: impl FnMut(&Row) -> rusqlite::Result<RawParsedEvent>,
-) -> Option<Vec<RawParsedEvent>> {
+    read: impl FnMut(&Row) -> rusqlite::Result<T>,
+) -> Option<Vec<T>> {
     let mut query = db.prepare(sql).ok()?;
     let events = query.query_map([], read).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
     Some(events)

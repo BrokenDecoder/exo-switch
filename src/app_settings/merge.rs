@@ -18,6 +18,8 @@ pub enum Format {
     Lines,
     /// A single environment variable.
     Var,
+    /// Written for people, so it is only ever replaced as a whole.
+    Text,
 }
 
 fn clean(text: &str) -> String {
@@ -29,7 +31,7 @@ pub fn check(format: Format, text: &str) -> Result<(), String> {
     match format {
         Format::Json => parse_json(text).map(|_| ()),
         Format::Toml => parse_toml(text).map(|_| ()),
-        Format::Yaml | Format::Lines | Format::Var => Ok(()),
+        Format::Yaml | Format::Lines | Format::Var | Format::Text => Ok(()),
     }
 }
 
@@ -93,6 +95,7 @@ pub fn rewind(
             doc.to_string()
         }
         Format::Yaml => rewind_blocks(&clean(now), &clean(was), &clean(wrote))?,
+        Format::Text => return Err("it was changed after Exo wrote it".to_string()),
         Format::Lines | Format::Var => rewind_lines(&clean(now), &clean(was), &clean(wrote)),
     };
     if merged.trim().is_empty() && before.is_none() {

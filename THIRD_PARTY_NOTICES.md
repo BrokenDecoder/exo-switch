@@ -66,7 +66,7 @@ SOFTWARE.
 
 ## CC Switch
 
-The vendor list in `ui/presets.json`, the model prices in `src/usage_sync/prices.json` and the log formats in `src/usage_sync/apps.rs` are adapted from CC Switch, https://github.com/farion1231/cc-switch.
+The vendor list in `ui/presets.json`, the model prices in `src/usage_sync/prices.json` the log formats in `src/usage_sync/apps.rs`, the chat formats and commands in `src/chats` and the MCP server formats in `src/shared/native.rs` are adapted from CC Switch, https://github.com/farion1231/cc-switch.
 
 ```text
 MIT License

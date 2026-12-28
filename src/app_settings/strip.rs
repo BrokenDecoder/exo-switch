@@ -29,6 +29,7 @@ pub fn mentions_exo(text: &str) -> bool {
 pub fn strip(app: &str, format: Format, text: &str) -> Result<Option<String>, String> {
     Ok(match format {
         Format::Var => None,
+        Format::Text => Some(text.to_string()),
         Format::Json => {
             let mut doc = parse_json(text)?;
             strip_named_json(app, &mut doc);

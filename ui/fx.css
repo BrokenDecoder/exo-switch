@@ -376,7 +376,7 @@ tbody td { font-family: inherit; font-size: 12.5px; padding: 9px 18px; }
 .ua-tab-cnt { font-family: inherit; background: none; padding: 0; }
 .ua-src-pill, .ua-src-pill.src-proxy, .ua-src-pill.src-claude { background: rgba(255, 255, 255, .07); color: var(--text); border: 0; border-radius: 999px; font-weight: 500; font-size: 12px; }
 
-/* ---- Wiring ---- */
+/* ---- Apps ---- */
 .page-pad { padding: 20px 24px 40px; }
 .page-pad > * + * { margin-top: 16px; }
 .grid-3 { gap: 16px; align-items: start; }
