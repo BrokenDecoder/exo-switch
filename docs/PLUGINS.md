@@ -11,7 +11,7 @@ accounts for provider-scoped quota actions. The plugin layer is loaded from
 ```text
 ~/ExoProxy/plugins/
   demo-router-telemetry/     # routing + telemetry + action sample (cmd/sh; optional .ps1)
-  harness-themer/            # native-first themer demo (Codex, OpenCode, Claude Desktop)
+  harness-themer/            # native-first themer demo (Codex/OpenCode TUI + Desktop, Claude Desktop)
   oauth-quota/               # provider.quota demo (Codex + Anthropic OAuth usage)
 ```
 
@@ -202,27 +202,40 @@ plugin.
 ### Native-first harness theming: `harness-themer`
 
 [`plugins/harness-themer`](../plugins/harness-themer) applies one theme/layout
-request across three harnesses, using **native configuration whenever the
-harness exposes it** and falling back to injection only for Claude Desktop:
+request across five harnesses — Codex CLI/TUI, Codex Desktop (GUI), OpenCode
+TUI, OpenCode Desktop (GUI) and Claude Desktop — using **native configuration
+whenever the harness exposes it** and falling back to injection only for Claude
+Desktop:
 
 | Harness | Method | Native surface |
 | --- | --- | --- |
 | Codex CLI/TUI | `native-config` | `$CODEX_HOME/themes/<name>.tmTheme` + `[tui]` keys in `config.toml` (`theme`, `max_conversation_width`, `sidebar_width_percent`, `animations`, `effects.*`, `status_line_use_colors`) |
+| Codex Desktop (GUI) | `native-config` | `[desktop]` in the same `config.toml` (`appearanceTheme`, `sansFontSize`, `codeFontSize`, `appearanceDiffMarkerStyle`, `useFontSmoothing`, `usePointerCursors`, `reduced-motion-preference`) plus `[desktop.appearanceDarkChromeTheme]` / `[desktop.appearanceLightChromeTheme]` (`accent`, `accentSource`, `contrast`, `ink`, `opaqueWindows`, `surface`, `fonts`, `semanticColors`) |
 | OpenCode TUI | `native-config` | `<configDir>/themes/<name>.json` (OpenCode `theme.json` schema) + `cli.json` (`theme`, `prompt.max_height/max_width`, `diff_style`, `scroll_speed`, `scroll_acceleration.enabled`, `mouse`) |
-| Claude Desktop | `style-injection` (live DevTools port) or `patched-config` (ASAR-patched copy) | No native appearance config: injects `--cds-*` CSS variables (foreground, main/sidebar/panel/popover/user-message backgrounds, accent/clay/orange ramp, borders, border thickness, corner radius, selection) or writes `resources/claude-desktop-patch.json` + runtime hook |
+| OpenCode Desktop (GUI) | `native-theme-plugin` | Generated local GUI theme plugin `<configDir>/plugins/exo-switch-theme/` (`plugin.toml` + `init.js` calling `ctx.AddTheme(...)`, contract 1.15); listed in Settings > Appearance as `exo-switch-theme:exo-switch` |
+| Claude Desktop | `style-injection` (live DevTools port) or `patched-config` (ASAR-patched copy) | No native appearance config (confirmed by REA on `app.asar`): injects `--cds-*` CSS variables (foreground, main/sidebar/panel/popover/user-message backgrounds, accent/clay/orange ramp, borders, border thickness, corner radius, selection) or writes `resources/claude-desktop-patch.json` + runtime hook |
 
 The plugin reports per-harness `applied` and `unsupported` fields so native
-limitations stay visible (for example, Codex and OpenCode are terminal UIs and
-leave cell borders/margins/radius to the terminal emulator). It edits
-`[tui]` keys in place with comments preserved, refuses inline/dotted TOML
-shapes it cannot safely rewrite, requires strict JSON for `cli.json`, records
-previous values for `reset`, and backs up the first files it changes under its
-state directory. `preview` is a side-effect-free dry run; pass `includeCss: true`
-to receive the generated Claude Desktop CSS. Live Claude theming launches or
-attaches to Claude Desktop with a loopback DevTools port (`launch: true` is
-required to start the app; default is attach-only) and runs a detached watcher
-that re-injects after reloads until `reset` or about two minutes after Claude
-closes. Patched mode requires a copy whose `app.asar` launcher already loads
+limitations stay visible (for example, Codex/OpenCode TUIs are terminal UIs that
+leave cell borders/margins/radius to the terminal emulator, and Codex Desktop
+chrome themes have no corner radius or border width). It edits `[tui]` and
+`[desktop]` tables in place with comments preserved using a shared TOML table
+editor (`toml-table.mjs`), refuses inline/dotted TOML shapes it cannot safely
+rewrite, requires strict JSON for `cli.json`, records previous values for
+`reset`, and backs up the first files it changes under its state directory. The
+Codex Desktop adapter manages only the chrome theme for the palette's effective
+mode (dark for the default palette) because the app derives different light/dark
+tint ramps. The OpenCode Desktop adapter writes the documented `plugin.toml`
+GUI plugin folder and probes `resources/app.asar` for the desktop version:
+OpenCode Desktop 2.4.1 and older still use the legacy Electron GUI bundle API
+and report `legacyBundleApi: true` until updated; the theme selection itself
+lives in renderer `localStorage`, so it is picked once in Settings > Appearance.
+`preview` is a side-effect-free dry run; pass `includeCss: true` to receive the
+generated Claude Desktop CSS. Live Claude theming launches or attaches to Claude
+Desktop with a loopback DevTools port (`launch: true` is required to start the
+app; default is attach-only) and runs a detached watcher that re-injects after
+reloads until `reset` or about two minutes after Claude closes. Patched mode
+requires a copy whose `app.asar` launcher already loads
 `resources/claude-desktop-patch.js` (the same hook as the `D:\newharness`
 `build-instance.py` builder).
 

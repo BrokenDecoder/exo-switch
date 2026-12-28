@@ -1,27 +1,27 @@
 {
   "slug": "harness-themer",
   "name": "Harness Themer (demo)",
-  "version": "1.1.0",
-  "description": "Sample harness plugin: one theme/layout request applied through native harness configuration (Codex .tmTheme + [tui], OpenCode theme JSON + cli.json), with style injection or patched config only for Claude Desktop.",
+  "version": "1.2.0",
+  "description": "Sample harness plugin: one theme/layout request applied through native harness configuration (Codex TUI .tmTheme + [tui], Codex Desktop [desktop] chrome theme tables, OpenCode TUI theme JSON + cli.json, OpenCode Desktop GUI theme plugin), with style injection or patched config only for Claude Desktop.",
   "author": "Exo Switch contributors",
   "capabilities": ["actions"],
   "actions": [
     {
       "id": "apply",
       "name": "Apply theme & layout",
-      "description": "Applies the theme and optional layout options to the selected harnesses. Defaults to detected Codex/OpenCode; name \"claude-desktop\" or \"all\" to include Claude Desktop (live injection needs launch:true or an existing loopback DevTools port).",
+      "description": "Applies the theme and optional layout options to the selected harnesses. Defaults to detected Codex/OpenCode TUI + Desktop targets; name \"claude-desktop\" or \"all\" to include Claude Desktop (live injection needs launch:true or an existing loopback DevTools port).",
       "scope": "harness"
     },
     {
       "id": "status",
       "name": "Theme status",
-      "description": "Reports each harness's config paths, selected theme, managed theme file, native layout values and the Claude Desktop watcher/patched state.",
+      "description": "Reports each harness's config paths, selected theme, managed theme file, native layout values, Codex desktop chrome theme tables, OpenCode desktop GUI plugin state and the Claude Desktop watcher/patched state.",
       "scope": "harness"
     },
     {
       "id": "reset",
       "name": "Reset theme & layout",
-      "description": "Restores the previous native config keys and removes generated theme files; stops the Claude Desktop watcher and removes its style or disables the patched theme.",
+      "description": "Restores the previous native config keys and removes generated theme files/plugin folders; stops the Claude Desktop watcher and removes its style or disables the patched theme.",
       "scope": "harness"
     },
     {

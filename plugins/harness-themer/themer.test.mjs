@@ -270,9 +270,13 @@ test('preview is side-effect free and explain documents native-first adapters', 
     });
     assert.equal(preview.ok, true);
     assert.equal(preview.dryRun, true);
-    assert.equal(preview.results.length, 3);
+    assert.equal(preview.results.length, 5);
     assert.equal(preview.results.find((r) => r.harness === 'codex').method, 'native-config');
+    assert.equal(preview.results.find((r) => r.harness === 'codex-gui').method, 'native-config');
+    assert.equal(preview.results.find((r) => r.harness === 'codex-gui').dryRun, true);
     assert.equal(preview.results.find((r) => r.harness === 'opencode').method, 'native-config');
+    assert.equal(preview.results.find((r) => r.harness === 'opencode-gui').method, 'native-theme-plugin');
+    assert.equal(preview.results.find((r) => r.harness === 'opencode-gui').dryRun, true);
     assert.equal(preview.results.find((r) => r.harness === 'claude-desktop').method, 'patched-config');
     assert.equal(preview.results.find((r) => r.harness === 'claude-desktop').dryRun, true);
     assert.ok(preview.claudeDesktopCss.includes('--cds-role-accent-fill: #D97756'));
@@ -290,6 +294,10 @@ test('preview is side-effect free and explain documents native-first adapters', 
     assert.ok(explain.harnesses['claude-desktop'].method.includes('style-injection'));
     assert.ok(explain.harnesses.codex.native.includes('contentMaxWidth'));
     assert.ok(explain.harnesses.codex.native.includes('animations'));
+    assert.equal(explain.harnesses['codex-gui'].method, 'native-config');
+    assert.equal(explain.harnesses['opencode-gui'].method, 'native-theme-plugin');
+    assert.ok(explain.harnesses['codex-gui'].native.includes('sansFontSize'));
+    assert.ok(explain.layoutFields.contrast);
     assert.ok(explain.layoutFields.contentMaxWidth);
     assert.ok(explain.examples.length >= 4);
   } finally {
@@ -297,7 +305,7 @@ test('preview is side-effect free and explain documents native-first adapters', 
   }
 });
 
-test('themer applies all three harnesses (native Codex/OpenCode, patched Claude) and resets', () => {
+test('themer applies all five harnesses (native Codex/OpenCode TUI + GUI, patched Claude) and resets', () => {
   const temp = tempDir('exo-themer-all-');
   const stateDir = path.join(temp, 'state');
   const codexHome = path.join(temp, 'codex');
@@ -309,7 +317,21 @@ test('themer applies all three harnesses (native Codex/OpenCode, patched Claude)
   const codexConfig = path.join(codexHome, 'config.toml');
   const opencodeCli = path.join(opencodeDir, 'cli.json');
   const patchConfig = path.join(patchedDir, 'resources', 'claude-desktop-patch.json');
-  fs.writeFileSync(codexConfig, 'model = "gpt-5"\n\n[tui]\ntheme = "old"\n');
+  const codexOriginal = [
+    'model = "gpt-5"',
+    '',
+    '[tui]',
+    'theme = "old"',
+    '',
+    '[desktop]',
+    'followUpQueueMode = "queue"',
+    '',
+    '[desktop.appearanceDarkChromeTheme]',
+    'accent = "#afafaf"',
+    'surface = "#000000"',
+    ''
+  ].join('\n');
+  fs.writeFileSync(codexConfig, codexOriginal);
   fs.writeFileSync(opencodeCli, `${JSON.stringify({ $schema: 'https://opencode.ai/v2/cli.json', theme: 'tokyonight', session: { verbosity: 'high' } }, null, 2)}\n`);
   fs.writeFileSync(patchConfig, JSON.stringify({ cli: { usePath: true }, theme: { enabled: true, foreground: '#DFDFDF', background: '#000000', borderRadius: '2px' } }));
   const options = { codex: { home: codexHome }, opencode: { configDir: opencodeDir }, 'claude-desktop': { target: 'patched', instanceDir: patchedDir } };
@@ -319,12 +341,12 @@ test('themer applies all three harnesses (native Codex/OpenCode, patched Claude)
       input: {
         harness: 'all',
         theme: { foreground: '#E7EDF7', background: '#0C1320', sidebarBackground: '#101A2A', accent: '#D97756', borderColor: '#334155', borderThickness: 2, cornerRadius: 12 },
-        layout: { contentMaxWidth: 110, sidebarWidthPercent: 34, promptMaxHeight: 12, promptMaxWidth: 96, animations: true, effects: { starfield: false }, diffStyle: 'stacked', scrollSpeed: 1.25, mouse: false },
+        layout: { contentMaxWidth: 110, sidebarWidthPercent: 34, promptMaxHeight: 12, promptMaxWidth: 96, animations: true, effects: { starfield: false }, diffStyle: 'stacked', scrollSpeed: 1.25, mouse: false, opaqueWindows: false, sansFontSize: 14, codeFontSize: 13, contrast: 58, diffMarkerStyle: 'symbols', useFontSmoothing: false, usePointerCursors: true },
         harnessOptions: options
       }
     });
     assert.equal(applied.ok, true, JSON.stringify(applied.results.map((r) => r.message)));
-    assert.deepEqual(applied.results.map((r) => `${r.harness}:${r.method}`), ['codex:native-config', 'opencode:native-config', 'claude-desktop:patched-config']);
+    assert.deepEqual(applied.results.map((r) => `${r.harness}:${r.method}`), ['codex:native-config', 'codex-gui:native-config', 'opencode:native-config', 'opencode-gui:native-theme-plugin', 'claude-desktop:patched-config']);
 
     const codexText = fs.readFileSync(codexConfig, 'utf8');
     assert.ok(codexText.includes('theme = "exo-switch"'));
@@ -332,6 +354,12 @@ test('themer applies all three harnesses (native Codex/OpenCode, patched Claude)
     assert.ok(codexText.includes('sidebar_width_percent = 34'));
     assert.ok(codexText.includes('effects.starfield = false'));
     assert.ok(fs.existsSync(path.join(codexHome, 'themes', 'exo-switch.tmTheme')));
+    assert.ok(codexText.includes('appearanceTheme = "dark"'));
+    assert.ok(codexText.includes('sansFontSize = 14'));
+    assert.ok(codexText.includes('opaqueWindows = false'));
+    assert.ok(codexText.includes('surface = "#0c1320"'));
+    assert.ok(codexText.includes('reduced-motion-preference = "off"'));
+    assert.ok(codexText.includes('[desktop.appearanceDarkChromeTheme.semanticColors]'));
 
     const cli = JSON.parse(fs.readFileSync(opencodeCli, 'utf8'));
     assert.equal(cli.theme, 'exo-switch');
@@ -341,6 +369,10 @@ test('themer applies all three harnesses (native Codex/OpenCode, patched Claude)
     assert.equal(cli.scroll_speed, 1.25);
     assert.equal(cli.session.verbosity, 'high');
     assert.equal(JSON.parse(fs.readFileSync(path.join(opencodeDir, 'themes', 'exo-switch.json'), 'utf8')).$schema, 'https://opencode.ai/theme.json');
+    assert.ok(fs.existsSync(path.join(opencodeDir, 'plugins', 'exo-switch-theme', 'plugin.toml')));
+    const guiInit = fs.readFileSync(path.join(opencodeDir, 'plugins', 'exo-switch-theme', 'init.js'), 'utf8');
+    assert.ok(guiInit.includes('AddTheme'));
+    assert.ok(guiInit.includes('exo-switch-theme:exo-switch'));
 
     const patched = JSON.parse(fs.readFileSync(patchConfig, 'utf8'));
     assert.equal(patched.theme.sidebarBackground, '#101A2A');
@@ -354,15 +386,18 @@ test('themer applies all three harnesses (native Codex/OpenCode, patched Claude)
     const status = runThemer(stateDir, { action: 'status', input: { harness: 'all', harnessOptions: options } });
     assert.equal(status.harnesses.codex.managedTheme, true);
     assert.equal(status.harnesses.opencode.managedTheme, true);
+    assert.equal(status.harnesses['codex-gui'].appearanceTheme, 'dark');
+    assert.equal(status.harnesses['opencode-gui'].installed, true);
     assert.equal(status.harnesses['claude-desktop'].patched.themeEnabled, true);
 
     const reset = runThemer(stateDir, { action: 'reset', input: { harness: 'all', harnessOptions: options } });
     assert.equal(reset.ok, true);
-    assert.equal(fs.readFileSync(codexConfig, 'utf8').includes('theme = "old"'), true);
+    assert.equal(fs.readFileSync(codexConfig, 'utf8'), codexOriginal);
     assert.equal(JSON.parse(fs.readFileSync(opencodeCli, 'utf8')).theme, 'tokyonight');
     assert.equal(JSON.parse(fs.readFileSync(patchConfig, 'utf8')).theme.enabled, false);
     assert.equal(fs.existsSync(path.join(codexHome, 'themes', 'exo-switch.tmTheme')), false);
     assert.equal(fs.existsSync(path.join(opencodeDir, 'themes', 'exo-switch.json')), false);
+    assert.equal(fs.existsSync(path.join(opencodeDir, 'plugins', 'exo-switch-theme')), false);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

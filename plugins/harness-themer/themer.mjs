@@ -2,9 +2,11 @@
 // Exo Switch harness themer demo plugin.
 //
 // Uses native configuration whenever a harness exposes it:
-//   - Codex:    [tui] keys in $CODEX_HOME/config.toml + a custom .tmTheme
-//   - OpenCode: cli.json keys + a custom theme in <configDir>/themes/*.json
-//   - Claude Desktop: no native appearance config, so style injection (live
+//   - Codex CLI / TUI:  [tui] keys in $CODEX_HOME/config.toml + a custom .tmTheme
+//   - Codex Desktop:    [desktop] appearance keys and a chrome theme table in the same config.toml
+//   - OpenCode TUI:     cli.json keys + a custom theme in <configDir>/themes/*.json
+//   - OpenCode Desktop: a generated local GUI theme plugin (plugin.toml + init.js)
+//   - Claude Desktop:   no native appearance config, so style injection (live
 //     loopback DevTools port) or the patched-instance runtime hook is used.
 //
 // One normalized theme + layout request fans out to the selected harnesses.
@@ -14,7 +16,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import * as codex from './adapters/codex.mjs';
+import * as codexGui from './adapters/codex-gui.mjs';
 import * as opencode from './adapters/opencode.mjs';
+import * as opencodeGui from './adapters/opencode-gui.mjs';
 import * as claude from './claude-desktop.mjs';
 
 const require = createRequire(import.meta.url);
@@ -22,8 +26,8 @@ const { DEFAULT_THEME, THEME_FIELDS, buildThemeCss, describeTheme, themeSummary 
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = path.dirname(SCRIPT_PATH);
-const ALL_HARNESSES = ['codex', 'opencode', 'claude-desktop'];
-const DEFAULT_NATIVE_TARGETS = ['codex', 'opencode'];
+const ALL_HARNESSES = ['codex', 'codex-gui', 'opencode', 'opencode-gui', 'claude-desktop'];
+const DEFAULT_NATIVE_TARGETS = ['codex', 'codex-gui', 'opencode', 'opencode-gui'];
 const DEFAULT_STATE_DIR = path.join(SCRIPT_DIR, '.state');
 
 export const LAYOUT_FIELDS = Object.freeze({
@@ -31,13 +35,20 @@ export const LAYOUT_FIELDS = Object.freeze({
   sidebarWidthPercent: 'Docked sidebar width as a percentage of the terminal (1-99). Codex: tui.sidebar_width_percent.',
   promptMaxWidth: 'OpenCode prompt max width: integer 20-500 or "auto" (cli.json prompt.max_width).',
   promptMaxHeight: 'OpenCode prompt max height: integer 0-200 (cli.json prompt.max_height).',
-  animations: 'Enable/disable native Codex TUI animations (tui.animations).',
+  animations: 'Enable/disable native Codex TUI animations (tui.animations). Codex GUI: reduced-motion-preference (true -> "off", false -> "on").',
   effects: 'Codex TUI effect toggles, any of starfield, shimmer, welcome, effort, progress, title (tui.effects.*).',
   statusLineColors: 'Color Codex status line items from the active theme (tui.status_line_use_colors).',
   diffStyle: 'OpenCode diff rendering style: "auto" or "stacked" (cli.json diff_style).',
   scrollSpeed: 'OpenCode TUI scroll speed multiplier (0.25-20, cli.json scroll_speed).',
   scrollAcceleration: 'Enable/disable OpenCode scroll acceleration (cli.json scroll_acceleration.enabled).',
-  mouse: 'Enable/disable OpenCode mouse capture (cli.json mouse).'
+  mouse: 'Enable/disable OpenCode mouse capture (cli.json mouse).',
+  contrast: 'Codex GUI chrome contrast 0-100 (desktop.appearance<Mode>ChromeTheme.contrast). Defaults: 60 dark, 45 light.',
+  opaqueWindows: 'Codex GUI opaque window surfaces, true or false (chrome theme opaqueWindows). false enables the native translucent sidebar.',
+  sansFontSize: 'Codex GUI base UI font size, integer 11-16 (desktop.sansFontSize).',
+  codeFontSize: 'Codex GUI code font size, integer 8-24 (desktop.codeFontSize).',
+  diffMarkerStyle: 'Codex GUI diff marker style: "color" or "symbols" (desktop.appearanceDiffMarkerStyle).',
+  useFontSmoothing: 'Codex GUI font smoothing, true or false (desktop.useFontSmoothing).',
+  usePointerCursors: 'Codex GUI pointer cursors on controls, true or false (desktop.usePointerCursors).'
 });
 
 const LAYOUT_KEYS = Object.keys(LAYOUT_FIELDS);
@@ -122,6 +133,9 @@ export function normalizeLayout(input) {
   intField('contentMaxWidth', 20, 65535);
   intField('sidebarWidthPercent', 1, 99);
   intField('promptMaxHeight', 0, 200);
+  intField('sansFontSize', 11, 16);
+  intField('codeFontSize', 8, 24);
+  intField('contrast', 0, 100);
   if (raw.promptMaxWidth !== undefined) {
     if (raw.promptMaxWidth === 'auto') layout.promptMaxWidth = 'auto';
     else {
@@ -130,7 +144,7 @@ export function normalizeLayout(input) {
       else warnings.push('layout.promptMaxWidth must be "auto" or an integer 20-500; ignoring it');
     }
   }
-  for (const key of ['animations', 'statusLineColors', 'scrollAcceleration', 'mouse']) {
+  for (const key of ['animations', 'statusLineColors', 'scrollAcceleration', 'mouse', 'opaqueWindows', 'useFontSmoothing', 'usePointerCursors']) {
     if (raw[key] === undefined) continue;
     if (typeof raw[key] !== 'boolean') { warnings.push(`layout.${key} must be true or false; ignoring it`); continue; }
     layout[key] = raw[key];
@@ -153,6 +167,11 @@ export function normalizeLayout(input) {
     if (value === 'auto' || value === 'stacked') layout.diffStyle = value;
     else warnings.push('layout.diffStyle must be "auto" or "stacked"; ignoring it');
   }
+  if (raw.diffMarkerStyle !== undefined) {
+    const value = String(raw.diffMarkerStyle).trim().toLowerCase();
+    if (value === 'color' || value === 'symbols') layout.diffMarkerStyle = value;
+    else warnings.push('layout.diffMarkerStyle must be "color" or "symbols"; ignoring it');
+  }
   if (raw.scrollSpeed !== undefined) {
     const value = Number(raw.scrollSpeed);
     if (!Number.isFinite(value) || value <= 0) {
@@ -166,22 +185,37 @@ export function normalizeLayout(input) {
   return { layout, warnings };
 }
 
+const TARGET_ALIASES = Object.freeze({
+  codex: 'codex',
+  'codex-gui': 'codex-gui',
+  'codex-desktop': 'codex-gui',
+  'codex-app': 'codex-gui',
+  opencode: 'opencode',
+  'opencode-gui': 'opencode-gui',
+  'opencode-desktop': 'opencode-gui',
+  claude: 'claude-desktop',
+  'claude-desktop': 'claude-desktop'
+});
+
+function canonicalTarget(value) {
+  const name = String(value).trim().toLowerCase();
+  if (name === 'all' || name === '*') return name;
+  return TARGET_ALIASES[name] || null;
+}
+
 export function selectTargets(input, defaults = DEFAULT_NATIVE_TARGETS) {
   const raw = input && typeof input === 'object'
     ? (input.harness ?? input.targets ?? (input.harnessOptions && input.harnessOptions.targets))
     : undefined;
   const list = raw === undefined ? defaults : (Array.isArray(raw) ? raw : String(raw).split(','));
-  const names = list.map((value) => String(value).trim().toLowerCase()).filter(Boolean);
+  const names = list.map((value) => canonicalTarget(value)).filter(Boolean);
   const selected = new Set();
   for (const name of names) {
     if (name === 'all' || name === '*') ALL_HARNESSES.forEach((item) => selected.add(item));
-    else if (name === 'codex') selected.add('codex');
-    else if (name === 'opencode') selected.add('opencode');
-    else if (name === 'claude' || name === 'claude-desktop') selected.add('claude-desktop');
+    else if (ALL_HARNESSES.includes(name)) selected.add(name);
   }
-  if (!selected.size) defaults.forEach((item) => selected.add(item));
-  const explicit = (name) => names.some((value) =>
-    value === name || value === 'all' || value === '*' || (name === 'claude-desktop' && value === 'claude'));
+  if (!selected.size) defaults.forEach((item) => selected.add(canonicalTarget(item) || item));
+  const explicit = (name) => names.some((value) => value === name || value === 'all' || value === '*');
   return { targets: ALL_HARNESSES.filter((item) => selected.has(item)), explicit };
 }
 
@@ -189,7 +223,11 @@ function harnessOptions(input) {
   const source = input && typeof input === 'object' ? input : {};
   const nested = source.harnessOptions && typeof source.harnessOptions === 'object' ? source.harnessOptions : {};
   const codexRaw = nested.codex && typeof nested.codex === 'object' ? nested.codex : {};
+  const codexGuiRaw = (nested['codex-gui'] && typeof nested['codex-gui'] === 'object' ? nested['codex-gui'] : null)
+    || (nested.codexGui && typeof nested.codexGui === 'object' ? nested.codexGui : {});
   const opencodeRaw = nested.opencode && typeof nested.opencode === 'object' ? nested.opencode : {};
+  const opencodeGuiRaw = (nested['opencode-gui'] && typeof nested['opencode-gui'] === 'object' ? nested['opencode-gui'] : null)
+    || (nested.opencodeGui && typeof nested.opencodeGui === 'object' ? nested.opencodeGui : {});
   const claudeRaw = (nested['claude-desktop'] && typeof nested['claude-desktop'] === 'object' ? nested['claude-desktop'] : null)
     || (nested.claudeDesktop && typeof nested.claudeDesktop === 'object' ? nested.claudeDesktop : {});
   const codexOptions = {
@@ -197,17 +235,27 @@ function harnessOptions(input) {
     ...(source.codexHome ? { home: source.codexHome } : {}),
     ...(codexRaw.themeName || source.themeName ? { themeName: codexRaw.themeName || source.themeName } : {})
   };
+  const codexGuiOptions = {
+    ...codexRaw,
+    ...codexGuiRaw,
+    ...(source.codexHome ? { home: source.codexHome } : {})
+  };
   const opencodeOptions = {
     ...opencodeRaw,
     ...(source.opencodeConfigDir ? { configDir: source.opencodeConfigDir } : {}),
     ...(opencodeRaw.themeName || source.themeName ? { themeName: opencodeRaw.themeName || source.themeName } : {})
+  };
+  const opencodeGuiOptions = {
+    ...opencodeRaw,
+    ...opencodeGuiRaw,
+    ...(source.opencodeConfigDir ? { configDir: source.opencodeConfigDir } : {})
   };
   const claudeTop = {};
   for (const key of ['target', 'instanceDir', 'port', 'launch', 'watch', 'executable', 'userDataDir', 'waitMs', 'enabled']) {
     if (source[key] !== undefined && !(key === 'target' && !['live', 'patched'].includes(source[key]))) claudeTop[key] = source[key];
   }
   const claudeOptions = { ...claudeTop, ...claudeRaw };
-  return { codex: codexOptions, opencode: opencodeOptions, claudeDesktop: claudeOptions };
+  return { codex: codexOptions, codexGui: codexGuiOptions, opencode: opencodeOptions, opencodeGui: opencodeGuiOptions, claudeDesktop: claudeOptions };
 }
 
 function mergeThemeAndLayout(baseStateDir, input) {
@@ -246,12 +294,24 @@ async function runApply(baseStateDir, input, forceDryRun = false) {
         continue;
       }
       results.push(codex.apply({ theme, layout, input: options.codex, env, stateDir: baseStateDir, dryRun }));
+    } else if (name === 'codex-gui') {
+      if (!dryRun && !selection.explicit('codex-gui') && !codexGui.detect(options.codexGui, env).found) {
+        results.push({ ok: true, harness: 'codex-gui', method: codexGui.METHOD, skipped: true, notes: ['The Codex app [desktop] settings were not found in config.toml; skipped in the default target set.'] });
+        continue;
+      }
+      results.push(codexGui.apply({ theme, layout, input: options.codexGui, env, stateDir: baseStateDir, dryRun }));
     } else if (name === 'opencode') {
       if (!dryRun && !selection.explicit('opencode') && !opencode.detect(options.opencode, env).found) {
         results.push({ ok: true, harness: 'opencode', method: opencode.METHOD, skipped: true, notes: ['OpenCode was not detected (~/.config/opencode missing); skipped in the default target set.'] });
         continue;
       }
       results.push(opencode.apply({ theme, layout, input: options.opencode, env, stateDir: baseStateDir, dryRun }));
+    } else if (name === 'opencode-gui') {
+      if (!dryRun && !selection.explicit('opencode-gui') && !opencodeGui.detect(options.opencodeGui, env).found) {
+        results.push({ ok: true, harness: 'opencode-gui', method: opencodeGui.METHOD, skipped: true, notes: ['OpenCode Desktop was not detected; skipped in the default target set.'] });
+        continue;
+      }
+      results.push(opencodeGui.apply({ theme, layout, input: options.opencodeGui, env, stateDir: baseStateDir, dryRun }));
     } else if (name === 'claude-desktop') {
       if (dryRun) {
         const claudeOptions = options.claudeDesktop || {};
@@ -324,7 +384,9 @@ async function runReset(baseStateDir, input) {
   const results = [];
   for (const name of selection.targets) {
     if (name === 'codex') results.push(codex.reset({ input: options.codex, env: process.env, stateDir: baseStateDir }));
+    else if (name === 'codex-gui') results.push(codexGui.reset({ input: options.codexGui, env: process.env, stateDir: baseStateDir }));
     else if (name === 'opencode') results.push(opencode.reset({ input: options.opencode, env: process.env, stateDir: baseStateDir }));
+    else if (name === 'opencode-gui') results.push(opencodeGui.reset({ input: options.opencodeGui, env: process.env, stateDir: baseStateDir }));
     else if (name === 'claude-desktop') results.push(await claude.reset({ options: options.claudeDesktop, stateDir: path.join(baseStateDir, 'claude-desktop') }));
   }
   const failed = results.filter((result) => !result.ok);
@@ -348,7 +410,9 @@ async function runStatus(baseStateDir, input) {
   const harnesses = {};
   for (const name of selection.targets) {
     if (name === 'codex') harnesses.codex = codex.status({ input: options.codex, env: process.env, stateDir: baseStateDir });
+    else if (name === 'codex-gui') harnesses['codex-gui'] = codexGui.status({ input: options.codexGui, env: process.env, stateDir: baseStateDir });
     else if (name === 'opencode') harnesses.opencode = opencode.status({ input: options.opencode, env: process.env, stateDir: baseStateDir });
+    else if (name === 'opencode-gui') harnesses['opencode-gui'] = opencodeGui.status({ input: options.opencodeGui, env: process.env, stateDir: baseStateDir });
     else if (name === 'claude-desktop') harnesses['claude-desktop'] = await claude.status({ options: options.claudeDesktop, stateDir: path.join(baseStateDir, 'claude-desktop') });
   }
   return {
@@ -372,26 +436,31 @@ function explainAction(baseStateDir, input) {
     layoutFields: LAYOUT_FIELDS,
     harnesses: {
       codex: codex.capabilities(),
+      'codex-gui': codexGui.capabilities(),
       opencode: opencode.capabilities(),
+      'opencode-gui': opencodeGui.capabilities(),
       'claude-desktop': { ...claude.capabilities(), details: claude.explain(options.claudeDesktop) }
     },
     targeting: {
       default: DEFAULT_NATIVE_TARGETS,
       all: ALL_HARNESSES,
-      note: 'apply/reset default to the native adapters (codex, opencode) that are detected. Name harness or targets, e.g. "claude-desktop" or "all", to include Claude Desktop.'
+      aliases: TARGET_ALIASES,
+      note: 'apply/reset default to the native adapters (codex, codex-gui, opencode, opencode-gui) that are detected; codex-gui and opencode-gui are skipped unless their desktop settings or app are found. Name harness or targets, e.g. "codex-gui", "opencode-gui", "claude-desktop" or "all", to force a target.'
     },
     examples: [
       { action: 'preview', input: { theme: { foreground: '#E7EDF7', background: '#0C1320', accent: '#D97756' }, includeCss: true } },
       { action: 'apply', input: { harness: 'all', theme: { sidebarBackground: '#101A2A', accent: '#D97756' }, layout: { contentMaxWidth: 110, promptMaxHeight: 12, diffStyle: 'stacked' } } },
+      { action: 'apply', input: { harness: 'codex-gui', theme: { foreground: '#E7EDF7', background: '#0C1320', accent: '#D97757' }, layout: { animations: true, opaqueWindows: false, sansFontSize: 14, codeFontSize: 13, contrast: 60 } } },
+      { action: 'apply', input: { harness: 'opencode-gui', theme: { foreground: '#E7EDF7', background: '#0C1320', accent: '#D97757' } } },
       { action: 'apply', input: { harness: 'claude-desktop', launch: true, theme: { background: '#0C1320', foreground: '#E7EDF7', accent: '#D97756', borderThickness: 2, cornerRadius: 14 } } },
       { action: 'apply', input: { harness: 'claude-desktop', instanceDir: 'D:\\newharness\\dist\\Claude-Desktop-Patched-19.56994.1', theme: { sidebarBackground: '#101A2A' } } },
       { action: 'reset', input: { harness: 'all' } }
     ],
     stateDir: baseStateDir,
     notes: [
-      'Native configuration is used wherever the harness exposes appearance settings; Claude Desktop is the only injected/patched fallback.',
+      'Native configuration is used wherever the harness exposes appearance settings: Codex TUI + Desktop config.toml, OpenCode TUI theme files and the OpenCode Desktop GUI theme plugin. Claude Desktop is the only injected/patched fallback.',
       'Theme + layout input is merged over the last applied values saved under the plugin state dir. Pass "reset" to remove them.',
-      'Preview/dryRun never writes files, launches Claude Desktop or starts a watcher.'
+      'Preview/dryRun never writes files, launches Claude Desktop, installs GUI plugins or starts a watcher.'
     ]
   };
 }

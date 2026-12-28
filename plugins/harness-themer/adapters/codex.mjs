@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import themeLib from '../theme.cjs';
+import { applyTableEntries, restoreTableEntries, readTableValue, findTableRange, parseTableHeader } from '../toml-table.mjs';
 
 const { describeTheme, ensureContrast, mix, parseHex } = themeLib;
 
@@ -198,210 +199,41 @@ export function buildTuiKeys(themeInput, layout = {}, themeName = DEFAULT_THEME_
   return entries;
 }
 
-// ---------------------------------------------------------------------------
-// Minimal, format-preserving TOML table editor for the `[tui]` table.
-// Handles only scalar keys and dotted keys inside a regular `[tui]` table.
-// Inline `tui = { ... }` tables or top-level `tui.*` dotted keys are refused
-// instead of risking a corrupt config.
-// ---------------------------------------------------------------------------
-
+// The [tui] editor is the shared format-preserving TOML table editor from
+// ../toml-table.mjs. These wrappers keep the adapter's historical API where
+// changes are recorded as { tableCreated, previous: { key: rawLine | null } }.
 export function tableHeaderName(line) {
-  const match = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
-  return match ? match[1].replace(/\s+/g, '') : null;
+  const parsed = parseTableHeader(line);
+  return parsed ? parsed.name : null;
 }
 
 export function tuiTableRange(lines) {
-  let header = -1;
-  let inMultiline = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    const tripleDouble = (line.match(/"""/g) || []).length;
-    const tripleSingle = (line.match(/'''/g) || []).length;
-    if (!inMultiline && header < 0 && tableHeaderName(line) === 'tui') {
-      header = i;
-      if (tripleDouble % 2 === 1 || tripleSingle % 2 === 1) inMultiline = !inMultiline;
-      continue;
-    }
-    if (header >= 0 && !inMultiline && tableHeaderName(line) !== null) {
-      return { header, end: i };
-    }
-    if (tripleDouble % 2 === 1 || tripleSingle % 2 === 1) inMultiline = !inMultiline;
-  }
-  if (header >= 0) return { header, end: lines.length };
-  return null;
+  return findTableRange(lines, 'tui');
 }
 
-function escapeKey(key) {
-  return key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function keyLineRegex(key) {
-  return new RegExp(`^(\\s*)${escapeKey(key)}\\s*=\\s*(.*)$`);
-}
-
-function splitValueAndComment(rest) {
-  let quote = null;
-  let escape = false;
-  for (let i = 0; i < rest.length; i += 1) {
-    const ch = rest[i];
-    if (quote) {
-      if (escape) escape = false;
-      else if (ch === '\\' && quote === '"') escape = true;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#') {
-      return { value: rest.slice(0, i).trim(), comment: rest.slice(i) };
-    }
-  }
-  return { value: rest.trim(), comment: '' };
-}
-
-function isMultilineValue(value) {
-  return value.startsWith('"""') || value.startsWith("'''") || /^\[(?!.*\]\s*$)/.test(value) || /^\{(?!.*\}\s*$)/.test(value);
-}
-
-function refuseUnsupportedShapes(lines) {
-  let inMultiline = false;
-  for (const line of lines) {
-    const tripleDouble = (line.match(/"""/g) || []).length;
-    const tripleSingle = (line.match(/'''/g) || []).length;
-    if (!inMultiline) {
-      if (/^\s*tui\s*=\s*\{/.test(line)) {
-        return 'The Codex config uses an inline `tui = { ... }` table. Expand it to a `[tui]` table before using the themer.';
-      }
-      if (/^\s*tui\.[A-Za-z0-9_.-]+\s*=/.test(line) && tableHeaderName(line) === null) {
-        return 'The Codex config uses top-level dotted `tui.*` keys. Move them into a `[tui]` table before using the themer.';
-      }
-    }
-    if (tripleDouble % 2 === 1 || tripleSingle % 2 === 1) inMultiline = !inMultiline;
-  }
-  return null;
-}
-
-function splitText(text) {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const normalized = text.replace(/\r\n/g, '\n');
-  const trailingNewline = normalized.endsWith('\n');
-  const body = trailingNewline ? normalized.slice(0, -1) : normalized;
-  return { eol, trailingNewline, lines: body === '' ? [] : body.split('\n') };
-}
-
-function joinText(parts) {
-  const text = parts.lines.join(parts.eol);
-  return parts.trailingNewline || parts.lines.length ? `${text}${parts.eol}` : text;
-}
-
-/** Insert/replace scalar keys inside `[tui]`, preserving unrelated text and comments. */
+/** Insert/replace scalar or dotted keys inside [tui], preserving unrelated text and comments. */
 export function applyTuiKeys(text, entries) {
-  const parts = splitText(text);
-  const refused = refuseUnsupportedShapes(parts.lines);
-  if (refused) return { ok: false, error: refused };
-  const range = tuiTableRange(parts.lines);
-  const previous = {};
-  if (!range) {
-    const lines = parts.lines.slice();
-    if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
-    lines.push('[tui]');
-    for (const [key, value] of entries) {
-      lines.push(`${key} = ${value}`);
-      previous[key] = null;
-    }
-    parts.lines = lines;
-    return { ok: true, text: joinText(parts), changes: { tableCreated: true, previous } };
-  }
-  const lines = parts.lines.slice();
-  let insertAt = range.end;
-  while (insertAt > range.header + 1 && lines[insertAt - 1].trim() === '') insertAt -= 1;
-  const missing = [];
-  for (const [key, value] of entries) {
-    const regex = keyLineRegex(key);
-    let foundIndex = -1;
-    for (let i = range.header + 1; i < range.end; i += 1) {
-      if (regex.test(lines[i])) { foundIndex = i; break; }
-    }
-    if (foundIndex >= 0) {
-      const match = regex.exec(lines[foundIndex]);
-      const indent = match[1];
-      const { value: existingValue, comment } = splitValueAndComment(match[2]);
-      if (isMultilineValue(existingValue)) {
-        return { ok: false, error: `[tui] ${key} uses a multi-line value; edit it manually before using the themer.` };
-      }
-      previous[key] = lines[foundIndex];
-      lines[foundIndex] = `${indent}${key} = ${value}${comment ? ` ${comment}` : ''}`;
-    } else {
-      missing.push(`${key} = ${value}`);
-      previous[key] = null;
-    }
-  }
-  if (missing.length) lines.splice(insertAt, 0, ...missing);
-  parts.lines = lines;
-  return { ok: true, text: joinText(parts), changes: { tableCreated: false, previous } };
+  const result = applyTableEntries(text, 'tui', entries);
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    text: result.text,
+    changes: { tableCreated: result.changes.created, previous: result.changes.previous }
+  };
 }
 
-/** Undo an `applyTuiKeys` change recorded in state (`previous[key]` is a raw line or null). */
+/** Undo an applyTuiKeys change recorded in state (previous[key] is a raw line or null). */
 export function restoreTuiKeys(text, changes) {
   if (!changes || !changes.previous) return { ok: true, text, restored: 0 };
-  const parts = splitText(text);
-  const range = tuiTableRange(parts.lines);
-  const lines = parts.lines.slice();
-  let restored = 0;
-  if (!range) {
-    const linesToInsert = Object.entries(changes.previous).filter(([, raw]) => typeof raw === 'string').map(([, raw]) => raw);
-    if (!linesToInsert.length) return { ok: true, text, restored: 0 };
-    if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
-    lines.push('[tui]', ...linesToInsert);
-    parts.lines = lines;
-    return { ok: true, text: joinText(parts), restored: linesToInsert.length };
-  }
-  const insertAt = range.end;
-  const inserts = [];
-  for (const [key, previousLine] of Object.entries(changes.previous)) {
-    const regex = keyLineRegex(key);
-    let found = -1;
-    for (let i = range.header + 1; i < range.end; i += 1) {
-      if (regex.test(lines[i])) { found = i; break; }
-    }
-    if (previousLine === null || previousLine === undefined) {
-      if (found >= 0) { lines.splice(found, 1); restored += 1; }
-    } else if (found >= 0) {
-      lines[found] = previousLine;
-      restored += 1;
-    } else {
-      inserts.push(previousLine);
-      restored += 1;
-    }
-  }
-  if (inserts.length) lines.splice(insertAt, 0, ...inserts);
-  if (changes.tableCreated) {
-    const nextRange = tuiTableRange(lines);
-    if (nextRange) {
-      const hasContent = lines.slice(nextRange.header + 1, nextRange.end).some((line) => {
-        const trimmed = line.trim();
-        return trimmed !== '' && !trimmed.startsWith('#');
-      });
-      if (!hasContent) {
-        const removeCount = nextRange.end - nextRange.header;
-        lines.splice(nextRange.header, removeCount);
-        while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
-      }
-    }
-  }
-  parts.lines = lines;
-  return { ok: true, text: joinText(parts), restored };
+  return restoreTableEntries(text, 'tui', {
+    created: Boolean(changes.tableCreated),
+    previous: changes.previous
+  });
 }
 
-/** Read a scalar `[tui]` key for status reporting. */
+/** Read a scalar [tui] key for status reporting. */
 export function readTuiValue(text, key) {
-  const parts = splitText(text);
-  const range = tuiTableRange(parts.lines);
-  if (!range) return null;
-  const regex = keyLineRegex(key);
-  for (let i = range.header + 1; i < range.end; i += 1) {
-    const match = regex.exec(parts.lines[i]);
-    if (match) return splitValueAndComment(match[2]).value;
-  }
-  return null;
+  return readTableValue(text, 'tui', key);
 }
 
 function parseScalar(raw) {

@@ -936,6 +936,7 @@ mod tests {
         let suites = [
             repo_plugins.join("oauth-quota").join("quota.test.mjs"),
             repo_plugins.join("harness-themer").join("themer.test.mjs"),
+            repo_plugins.join("harness-themer").join("themer.gui.test.mjs"),
         ];
         for suite in suites {
             let argv = vec![node.clone(), "--test".into(), suite.to_string_lossy().into_owned()];
