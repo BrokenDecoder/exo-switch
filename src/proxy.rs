@@ -2405,7 +2405,29 @@ async fn forward(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Response {
+    let mut pending = None;
+    let response = forward_routed(
+        state.clone(), explicit_pid, subpath, method, uri, headers, body_bytes, &mut pending,
+    )
+    .await;
+    match pending {
+        Some(key) => crate::external_cache::capture(state, key, response).await,
+        None => response,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_routed(
+    state: Arc<AppState>,
+    explicit_pid: Option<String>,
+    subpath: String,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
     mut body_bytes: Bytes,
+    pending: &mut Option<String>,
 ) -> Response {
     if !state.enabled.load(Ordering::Relaxed) {
         return (
@@ -2650,6 +2672,21 @@ async fn forward(
                 "MODEL_UPGRADED  | pid={:<11} | rule={:<16} | {} -> {} ({})",
                 primary_pid, dec.rule_name, dec.from, dec.target, dec.strategy
             ));
+        }
+    }
+
+    // A replay must pass the same provider selection, aggregation, credential
+    // and model policy checks as a live request. Never cache a fallback under
+    // the primary route. Check before allocating an upstream activity record.
+    if track_inference {
+        crate::live::note_route(&primary_pid, &selected_model);
+        if let Some(key) = crate::external_cache::cache_key(
+            &cfg_snap, &primary_pid, &selected_model, clean_sub, &uri, &headers, &body_bytes,
+        ) {
+            if let Some(hit) = crate::external_cache::lookup(&state, &cfg_snap, &key) {
+                return hit;
+            }
+            *pending = Some(key);
         }
     }
 
@@ -3071,7 +3108,11 @@ async fn forward(
                 up_headers.remove(reqwest::header::CONTENT_LENGTH);
             }
 
+            if is_failover || used_fallback {
+                *pending = None;
+            }
             if let Some(id) = rec_id {
+                crate::live::note_route(cand_pid, &sent_model);
                 state.record_attempt(id, &sent_model);
             }
 

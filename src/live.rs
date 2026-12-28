@@ -127,43 +127,6 @@ pub async fn forward(
     let observe_provider = explicit_pid
         .clone()
         .unwrap_or_else(|| cfg_snap.default_provider.clone());
-    let cache_key = if state.enabled.load(Ordering::Relaxed) {
-        crate::external_cache::cache_key(
-            &state,
-            &cfg_snap,
-            explicit_pid.as_deref(),
-            &clean_sub,
-            &uri,
-            &headers,
-            &body,
-        )
-    } else {
-        None
-    };
-    if let Some(key) = cache_key.as_deref() {
-        if let Some(hit) = crate::external_cache::lookup(&state, &cfg_snap, key) {
-            let hit_stream = hit
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|ct| ct.contains("text/event-stream"));
-            crate::plugins::observe(
-                &state,
-                json!({
-                    "event": "request",
-                    "provider": observe_provider,
-                    "model": observe_model,
-                    "path": clean_sub,
-                    "status": hit.status().as_u16(),
-                    "stream": hit_stream,
-                    "cache_hit": true,
-                    "duration_ms": started.elapsed().as_millis() as u64
-                }),
-            );
-            return hit;
-        }
-    }
-
     // Mask before metering, retries or protocol conversion; restore only on
     // the downstream leg. Never silently forward unparseable guarded input.
     let mut guard = crate::privacy::Guard::from_config(&cfg_snap);
@@ -234,11 +197,6 @@ pub async fn forward(
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|ct| ct.contains("text/event-stream"));
-    let response = if let Some(key) = cache_key {
-        crate::external_cache::capture(state.clone(), key, response).await
-    } else {
-        response
-    };
     let (reported_provider, reported_model) = current
         .route
         .lock()
@@ -254,7 +212,7 @@ pub async fn forward(
             "path": clean_sub,
             "status": response_status,
             "stream": response_stream,
-            "cache_hit": false,
+            "cache_hit": response.headers().get("x-exo-cache").is_some_and(|v| v == "HIT"),
             "duration_ms": started.elapsed().as_millis() as u64
         }),
     );
