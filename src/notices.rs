@@ -256,7 +256,7 @@ pub async fn check(state: Arc<AppState>, asked: bool) {
         let Some(entry) = cfg.providers.get(&pid) else {
             continue;
         };
-        if !entry.keys.iter().any(|k| !k.trim().is_empty()) {
+        if !entry.has_key() {
             continue;
         }
         total += 1;

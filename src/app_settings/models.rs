@@ -83,9 +83,7 @@ fn check(app: &str, cfg: &ProxyConfig, ids: &[String]) -> Result<Vec<String>, St
         let (pid, model) = parse(id)
             .filter(|(pid, model)| usable(cfg, pid, model))
             .ok_or_else(|| format!("{id} isn't available. Its provider needs an address and an API key."))?;
-        if app != "codex" {
-            wiring::reject_session_only(cfg, pid, &cfg.providers[pid], name)?;
-        }
+        wiring::reject_session_only(cfg, pid, &cfg.providers[pid], name)?;
         let id = canonical(id).unwrap_or_else(|| format!("exo/{pid}/{model}"));
         if seen.insert(id.clone()) {
             out.push(id);

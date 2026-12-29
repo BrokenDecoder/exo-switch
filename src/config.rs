@@ -1234,7 +1234,7 @@ pub fn resolve_active_provider<'a>(
         }
     }
     for (k, e) in &cfg.providers {
-        if (!e.keys.is_empty() || cfg.sessions.slots(k, e).is_some())
+        if (e.has_key() || cfg.sessions.slots(k, e).is_some())
             && !e.base_url.trim().is_empty()
         {
             return Some((k.clone(), e, resolve_provider_display_name(k, Some(e))));
@@ -1246,9 +1246,53 @@ pub fn resolve_active_provider<'a>(
         .map(|(k, e)| (k.clone(), e, resolve_provider_display_name(k, Some(e))))
 }
 
+/// Sent to a server on this PC that was set up without a key. Those that need none ignore it.
+const NO_KEY: &str = "none";
+
+/// Whether an address is this PC itself, where servers such as Ollama need no key.
+pub fn is_this_pc(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(&normalize_base_url(base_url)) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']).to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+impl ProviderEntry {
+    /// The keys to send requests with. A server on this PC may have none.
+    pub fn request_keys(&self) -> std::borrow::Cow<'_, [String]> {
+        if self.keys.iter().all(|k| k.trim().is_empty()) && is_this_pc(&self.base_url) {
+            return vec![NO_KEY.to_string()].into();
+        }
+        self.keys.as_slice().into()
+    }
+
+    /// Whether requests can be sent as far as keys go.
+    pub fn has_key(&self) -> bool {
+        self.request_keys().iter().any(|k| !k.trim().is_empty())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_servers_on_this_pc_work_without_a_key() {
+        let entry = |url: &str, keys: &[&str]| -> ProviderEntry {
+            serde_json::from_value(serde_json::json!({ "name": "x", "base_url": url, "keys": keys })).unwrap()
+        };
+        for url in ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://[::1]:8000/v1", "http://0.0.0.0:9931/v1"] {
+            assert!(entry(url, &[]).has_key() && entry(url, &[" "]).has_key(), "{url}");
+            assert_eq!(*entry(url, &["mine"]).request_keys(), ["mine"], "{url}");
+        }
+        for url in ["https://api.example.test/v1", "http://localhost.evil.test/v1", "http://192.168.1.5:11434/v1", ""] {
+            assert!(!entry(url, &[]).has_key(), "{url}");
+            assert!(entry(url, &["mine"]).has_key(), "{url}");
+        }
+    }
 
     #[test]
     fn only_host_only_urls_get_the_default_v1_suffix() {

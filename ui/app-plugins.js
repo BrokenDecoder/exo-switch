@@ -61,7 +61,7 @@ const AppPlugins = {
   },
 
   /// The installed plugin that a row in the catalog stands for.
-  installed(p) { return this.mine.find((m) => m.id === p.id || (p.also && m.id === p.also) || (m.also && m.also === p.id)); },
+  installed(p) { return this.mine?.find((m) => m.id === p.id || (p.also && m.id === p.also) || (m.also && m.also === p.id)); },
 
   row(p) {
     const mine = this.where === 'installed' ? p : this.installed(p), button = (act, label, kind = '') =>

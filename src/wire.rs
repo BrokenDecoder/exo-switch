@@ -331,8 +331,28 @@ fn reframe(body: Body, inbound: Inbound) -> Body {
     Body::from_stream(ReceiverStream::new(rx))
 }
 
+/// A request as a Responses one, unless it uses something that has no equal.
+pub(crate) fn to_responses(inbound: &Inbound, body: &[u8]) -> Option<Bytes> {
+    match inbound {
+        Inbound::Chat => chat::to_responses(body),
+        Inbound::Messages => anthropic::to_responses(body),
+        Inbound::Gemini { call, .. } => gemini::to_responses(body, &call.model, call.stream),
+    }
+}
+
+/// What the client said to Exo Switch is not what a provider with another format wants to hear.
+pub(crate) fn drop_format_headers(headers: &mut HeaderMap) {
+    let goog = headers.keys().filter(|k| k.as_str().starts_with("x-goog-")).cloned().collect::<Vec<_>>();
+    for name in ["x-api-key", "anthropic-version", "anthropic-beta"] {
+        headers.remove(name);
+    }
+    for name in goog {
+        headers.remove(name);
+    }
+}
+
 /// A Responses answer, as the client that asked for it expects to read it.
-async fn answer(inner: Response, inbound: &Inbound) -> Response {
+pub(crate) async fn answer(inner: Response, inbound: &Inbound) -> Response {
     let (parts, body) = inner.into_parts();
     let status = parts.status.as_u16();
     let streaming = parts
@@ -523,29 +543,12 @@ pub async fn serve(
     let Some(inbound) = incoming else {
         unreachable!()
     };
-    let translated = match &inbound {
-        Inbound::Chat => chat::to_responses(&body),
-        Inbound::Messages => anthropic::to_responses(&body),
-        Inbound::Gemini { call, .. } => gemini::to_responses(&body, &call.model, call.stream),
-    };
+    let translated = to_responses(&inbound, &body);
     let Some(translated) = translated else {
         return error_response(&inbound, 400, "Unsupported or invalid request for this cross-protocol bridge. Use a matching native provider for vendor-specific input.".to_string());
     };
 
-    // What the client said to Exo Switch is not what the provider wants to hear.
-    let mut headers = headers;
-    for name in ["x-api-key", "anthropic-version", "anthropic-beta"] {
-        headers.remove(name);
-    }
-    let goog: Vec<String> = headers
-        .keys()
-        .filter(|k| k.as_str().starts_with("x-goog-"))
-        .map(|k| k.as_str().to_string())
-        .collect();
-    for name in goog {
-        headers.remove(name);
-    }
-
+    drop_format_headers(&mut headers);
     let inner = crate::live::forward(
         state,
         route_pid,

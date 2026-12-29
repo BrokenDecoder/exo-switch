@@ -41,8 +41,10 @@ const Finder = {
       };
       this.drawBar();
       this.draw();
+      // One repository that fails must not leave the others waiting.
       await Promise.all(sources.map(async (id) => {
-        const got = await Local.ask('skill-finder/list', { do: 'browse', again, source: id });
+        const got = await Local.ask('skill-finder/list', { do: 'browse', again, source: id })
+          .catch((error) => ({ skills: [], sources: [{ id, count: 0, problem: error.message }] }));
         if (!stale()) this.arrived(id, got);
       }));
     } catch (error) {

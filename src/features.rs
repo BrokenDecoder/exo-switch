@@ -150,17 +150,16 @@ impl CircuitBreaker {
 // 2. Strict Model-Aware Failover Candidate Picker
 // ---------------------------------------------------------------------------
 fn norm_model_id(m: &str) -> String {
-    let trimmed = m.trim().to_lowercase();
-    trimmed
-        .strip_suffix(":free")
-        .unwrap_or(&trimmed)
-        .to_string()
+    let id = m.trim().to_lowercase();
+    // Claude Code adds "[1m]" for its long context. No provider lists a model that way.
+    let id = id.strip_suffix("[1m]").unwrap_or(&id).trim_end();
+    id.strip_suffix(":free").unwrap_or(id).to_string()
 }
 
 fn is_dead_probe_state(state: &str) -> bool {
     matches!(
         state,
-        "offline" | "auth" | "error" | "empty" | "rate_limit" | "bad_key"
+        "offline" | "auth" | "error" | "empty" | "ratelimit" | "rate_limit" | "bad_key"
     )
 }
 
@@ -257,7 +256,7 @@ pub fn pick_failover_candidates(
             continue;
         };
         if normalize_base_url(&entry.base_url).is_empty()
-            || !entry.keys.iter().any(|k| !k.trim().is_empty())
+            || !entry.has_key()
         {
             continue;
         }
@@ -1962,7 +1961,7 @@ pub async fn speedtest_provider_mirrors(
     }
 
     let key = entry
-        .keys
+        .request_keys()
         .iter()
         .map(|k| k.trim())
         .find(|k| !k.is_empty())
@@ -2044,8 +2043,8 @@ pub async fn verify_model_identity(
     entry: &ProviderEntry,
     model: &str,
 ) -> IdentityCheckResult {
-    let key = entry
-        .keys
+    let keys = entry.request_keys();
+    let key = keys
         .iter()
         .map(|k| k.trim())
         .find(|k| !k.is_empty())

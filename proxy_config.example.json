@@ -21,7 +21,7 @@
   "external_cache_dir": "",
   "external_cache_ttl_seconds": 3600,
   "external_cache_max_entries": 200,
-  "update_repo": "your-username/exo-switch",
+  "update_repo": "Exortal/exo-switch",
   "providers": {
     "openai": {
       "name": "OpenAI",

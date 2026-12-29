@@ -512,7 +512,7 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
     for pid in pids {
         if let Some(entry) = cfg_snap.providers.get(&pid) {
             let session = cfg_snap.sessions.slots(&pid, entry);
-            let keys_count = session.as_ref().map(Vec::len).unwrap_or_else(|| entry.keys.iter().filter(|k| !k.trim().is_empty()).count());
+            let keys_count = session.as_ref().map(Vec::len).unwrap_or_else(|| entry.request_keys().iter().filter(|k| !k.trim().is_empty()).count());
             let probe = probe_snap.get(&pid).cloned().unwrap_or_default();
             provs_out.push(json!({
                 "id": pid,
@@ -523,6 +523,8 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
                 "accent": if entry.accent.is_empty() { "#E86A33" } else { &entry.accent },
                 "key_count": keys_count,
                 "session_only": session.is_some(),
+                // On this PC and set up without a key.
+                "keyless": session.is_none() && entry.has_key() && entry.keys.iter().all(|k| k.trim().is_empty()),
                 "default_model": entry.default_model,
                 "fallback_model": entry.fallback_model,
                 "extra_headers": entry.extra_headers,
@@ -2340,6 +2342,42 @@ mod port_tests {
     }
 }
 
+/// Brings up the dashboard window that a browser already shows. False if there is none.
+#[cfg(windows)]
+fn show_browser_window() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowExW(parent: *mut c_void, after: *mut c_void, class: *const u16, title: *const u16) -> *mut c_void;
+        fn IsWindowVisible(window: *mut c_void) -> i32;
+        fn IsIconic(window: *mut c_void) -> i32;
+        fn ShowWindow(window: *mut c_void, how: i32) -> i32;
+        fn SetForegroundWindow(window: *mut c_void) -> i32;
+    }
+    const SW_RESTORE: i32 = 9;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    // Only an app window has the page's title alone. A tab adds the browser's name.
+    let (class, title) = (wide("Chrome_WidgetWin_1"), wide("Exo Switch"));
+    let mut window = std::ptr::null_mut();
+    // SAFETY: both strings end in a zero, and every handle comes from the system.
+    unsafe {
+        loop {
+            window = FindWindowExW(std::ptr::null_mut(), window, class.as_ptr(), title.as_ptr());
+            if window.is_null() {
+                return false;
+            }
+            if IsWindowVisible(window) != 0 {
+                break;
+            }
+        }
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+    true
+}
+
 pub(crate) fn launch_app_window() {
     if crate::config::sandboxed() {
         return;
@@ -2383,6 +2421,14 @@ pub(crate) fn launch_app_window() {
 
     #[cfg(windows)]
     {
+        // A browser opens one more window each time it is asked, so show the one that is there.
+        // One that was asked for a moment ago may still be on its way.
+        static ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if show_browser_window() || asked.is_some_and(|at| at.elapsed() < Duration::from_secs(8)) {
+            return;
+        }
+        *asked = Some(std::time::Instant::now());
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let app_arg = format!("--app={}", url);

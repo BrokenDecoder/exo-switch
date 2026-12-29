@@ -719,7 +719,7 @@ pub async fn scan_provider_catalog(state: Arc<AppState>, pid: String) {
     push_probe_state(&state, &pid);
 
     let api_key = entry
-        .keys
+        .request_keys()
         .first()
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
@@ -936,7 +936,7 @@ pub async fn probe_one_model(state: Arc<AppState>, pid: String, model: String) {
     let entry = state.config_snapshot().providers.get(&pid).cloned();
     let Some(entry) = entry else { return };
     let api_key = entry
-        .keys
+        .request_keys()
         .first()
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
@@ -1006,7 +1006,7 @@ pub async fn test_provider_models_for_harness(
     }
 
     let api_key = entry
-        .keys
+        .request_keys()
         .first()
         .map(|s| s.trim().to_string())
         .unwrap_or_default();

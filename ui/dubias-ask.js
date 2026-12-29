@@ -32,9 +32,10 @@ const Contest = {
   },
   /* A provider that isn't in the test yet, with the same model if it has it. */
   next() {
-    const { model } = Contest.sides[0], used = new Set(Contest.sides.map((s) => s.pid));
+    const { model } = Contest.sides[0] || {}, used = new Set(Contest.sides.map((s) => s.pid));
     const free = Contest.usable().filter((p) => !used.has(p.id));
     const p = free.find((x) => Contest.models(x.id).includes(model)) || free[0] || Contest.usable()[0];
+    if (!p) return null;
     return { pid: p.id, model: Contest.models(p.id).includes(model) ? model : Contest.first(p.id) };
   },
 
@@ -66,7 +67,7 @@ const Contest = {
     });
     box.addEventListener('click', (e) => {
       const { add, drop } = e.target.closest('button')?.dataset || {};
-      if (add) Contest.set([...Contest.sides, Contest.next()]);
+      if (add) Contest.set([...Contest.sides, Contest.next()].filter(Boolean));
       else if (drop) Contest.set(Contest.sides.filter((_, i) => i !== Number(drop)));
     });
   },

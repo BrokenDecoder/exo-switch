@@ -4,7 +4,7 @@ const Balance = (() => {
   const LOOK_AGAIN = 60e3, WHILE_CHECKING = 1500, LOW_PERCENT = 10;
   let items = {}, known = false, busy = '', at = 0, timer = 0, loading = false;
 
-  const later = (ms) => { clearTimeout(timer); timer = setTimeout(() => { if (onTab('providers')) load(true); }, ms); };
+  const later = (ms) => { clearTimeout(timer); timer = setTimeout(() => { if (onTab('providers')) load(true); else at = 0; }, ms); };
 
   async function load(now = false) {
     if (loading || (!now && Date.now() - at < LOOK_AGAIN)) return;
@@ -68,7 +68,7 @@ const Balance = (() => {
     const money = b.windows.length ? [] : b.amounts.map((a) =>
       `<div class="left-part${b.low ? ' low' : ''}"><span>Balance</span><b>${esc(cash(a.left, a.currency))}</b><span>${a.total ? `of ${esc(cash(a.total, a.currency))}` : 'left'}</span></div>`);
     const plan = b.windows.map((w) => {
-      const left = Math.round(w.left);
+      const left = Math.min(100, Math.max(0, Math.round(w.left) || 0));
       return `<div class="left-part${left <= LOW_PERCENT ? ' low' : ''}"><span>${esc(w.name)}</span><b>${left}% left</b>
         <div class="left-bar" aria-hidden="true"><i style="width:${left}%"></i></div><span>${w.resets_at ? until(w.resets_at) : 'No reset time given'}</span></div>`;
     });
@@ -86,7 +86,7 @@ const Balance = (() => {
   /// On the provider's own page.
   function paint(p) {
     const el = byId('detBalance'), b = items[p.id], text = say(p, b);
-    el.hidden = !text || !p.key_count;
+    el.hidden = !text || !p.key_count || p.keyless;
     setHtml(el, el.hidden ? '' : `${b?.ok ? parts(b) : ''}<div class="left-say"><p role="status">${esc(text)}</p><button class="btn btn-sm" id="btnBalance" onclick="Balance.check(selectedPid)" ${busy ? 'disabled' : ''}>${b?.ok ? 'Check again' : 'Check balance'}</button></div>`);
   }
 

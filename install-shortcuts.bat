@@ -3,7 +3,16 @@ setlocal
 cd /d "%~dp0"
 
 set "INSTALL_DIR=%LOCALAPPDATA%\ExoSwitch"
-if exist "%INSTALL_DIR%\exo-switch.exe" (
+if exist "%~dp0exo-switch.exe" (
+    rem The portable folder: the program is next to this file.
+    set "EXE_PATH=%~dp0exo-switch.exe"
+    set "WORK_DIR=%~dp0."
+    if exist "%~dp0icon.ico" (
+        set "ICON_PATH=%~dp0icon.ico"
+    ) else (
+        set "ICON_PATH=%~dp0assets\icon.ico"
+    )
+) else if exist "%INSTALL_DIR%\exo-switch.exe" (
     set "EXE_PATH=%INSTALL_DIR%\exo-switch.exe"
     set "WORK_DIR=%INSTALL_DIR%"
     if exist "%INSTALL_DIR%\icon.ico" (

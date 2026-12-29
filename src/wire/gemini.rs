@@ -208,6 +208,46 @@ fn thinking_effort(config: Option<&Value>) -> Option<&'static str> {
 }
 
 /// How tools may be called, in Responses' words.
+/// What a tool takes. Gemini CLI writes it as plain JSON Schema in `parametersJsonSchema`,
+/// others in Google's own form in `parameters`.
+fn parameters(declaration: &Value) -> Value {
+    let given = |key| declaration.get(key).filter(|v| v.is_object()).cloned();
+    if let Some(schema) = given("parametersJsonSchema") {
+        return schema;
+    }
+    let mut schema = given("parameters").unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+    spell_out_null(&mut schema);
+    schema
+}
+
+/// Google's `nullable: true` as JSON Schema says it. Only followed into places that hold
+/// schemas, so a property that happens to be called "nullable" stays.
+fn spell_out_null(schema: &mut Value) {
+    let Some(map) = schema.as_object_mut() else { return };
+    if let Some(nullable) = map.get("nullable").and_then(Value::as_bool) {
+        map.shift_remove("nullable");
+        if nullable {
+            if let Some(kind) = map.get("type").filter(|t| t.is_string()).cloned() {
+                map.insert("type".into(), json!([kind, "null"]));
+            }
+            if let Some(allowed) = map.get_mut("enum").and_then(Value::as_array_mut) {
+                if !allowed.contains(&Value::Null) {
+                    allowed.push(Value::Null);
+                }
+            }
+        }
+    }
+    for key in ["items", "additionalProperties"] {
+        map.get_mut(key).into_iter().for_each(spell_out_null);
+    }
+    for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+        map.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten().for_each(spell_out_null);
+    }
+    for key in ["properties", "$defs"] {
+        map.get_mut(key).and_then(Value::as_object_mut).into_iter().flat_map(|m| m.values_mut()).for_each(spell_out_null);
+    }
+}
+
 fn tool_choice(src: Option<&Value>) -> Option<Value> {
     let mode = src
         .and_then(|c| c.pointer("/functionCallingConfig/mode"))
@@ -356,8 +396,7 @@ pub fn to_responses(body: &[u8], model: &str, stream: bool) -> Option<Bytes> {
                     "type": "function",
                     "name": name,
                     "description": declaration.get("description").cloned().unwrap_or(json!("")),
-                    "parameters": declaration.get("parameters").cloned()
-                        .unwrap_or_else(|| json!({ "type": "object", "properties": {} }))
+                    "parameters": parameters(declaration)
                 }));
             }
         }
@@ -1516,6 +1555,23 @@ mod tests {
 
     fn parse(bytes: Bytes) -> Value {
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn tool_schemas_survive_in_both_spellings() {
+        let request = json!({ "contents": [], "tools": [{ "functionDeclarations": [
+            { "name": "cli", "parametersJsonSchema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
+            { "name": "sdk", "parametersJsonSchema": null, "parameters": { "type": "object", "properties": {
+                "nullable": { "type": "boolean" },
+                "size": { "type": "string", "nullable": true, "enum": ["s"] },
+                "tags": { "type": "array", "items": { "type": "string", "nullable": true } } } } },
+        ] }] });
+        let out = parse(to_responses(&bytes(&request), "m", false).unwrap());
+        assert_eq!(out["tools"][0]["parameters"]["required"], json!(["path"]));
+        assert_eq!(out["tools"][1]["parameters"]["properties"], json!({
+            "nullable": { "type": "boolean" },
+            "size": { "type": ["string", "null"], "enum": ["s", null] },
+            "tags": { "type": "array", "items": { "type": ["string", "null"] } } }));
     }
 
     #[test]

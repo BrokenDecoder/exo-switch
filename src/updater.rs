@@ -26,7 +26,7 @@ use std::time::Duration;
 /// The release this build is based on. Updates are compared with it.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What this build calls itself, as in CHANGELOG.md.
-pub const BUILD_NAME: &str = "A1";
+pub const BUILD_NAME: &str = "Alpha 2A";
 const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
 static APPLY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 

@@ -235,7 +235,7 @@ pub async fn locations(client: &reqwest::Client, cfg: &ProxyConfig, all: bool, r
         .map(|(id, p)| {
             let host = extract_host(&p.base_url);
             let host = host.split(':').next().unwrap_or("").to_string();
-            let keyed = p.keys.iter().any(|k| !k.trim().is_empty());
+            let keyed = p.has_key();
             (id.clone(), p.name.clone(), host, keyed)
         })
         .filter(|(_, _, host, keyed)| !host.is_empty() && (all || *keyed))

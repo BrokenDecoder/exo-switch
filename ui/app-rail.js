@@ -13,7 +13,7 @@ const AppRail = {
 
   name(id) { return this.APPS.find(([app]) => app === id)?.[1]; },
   mark(id, size = 18) {
-    const [, , own, color] = this.APPS.find(([app]) => app === id), art = own || id;
+    const [, , own, color] = this.APPS.find(([app]) => app === id) || [], art = own || id;
     if (art === 'terminal') return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5M13 17h6"/></svg>`;
     const file = this.OURS.includes(art) ? 'apps' : 'brands';
     return `<svg width="${size}" height="${size}" fill="currentColor"${color ? ` style="color:${color}"` : ''} aria-hidden="true"><use href="/_ui/${file}.svg#${art}"/></svg>`;

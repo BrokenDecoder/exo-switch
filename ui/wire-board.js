@@ -61,7 +61,7 @@ const Board = {
     const p = Board.provider(pid);
     if (!p) return 'Its provider was removed.';
     if (!p.key_count) return `${p.name} has no API key.`;
-    return p.session_only && Board.app && Board.app !== 'codex' ? `${p.name} is a Codex account and only works with Codex.` : '';
+    return (Board.app && sessionLimit(p, Board.app)) || '';
   },
   why(pid, model) {
     const blocked = Board.blocked(pid);
@@ -73,7 +73,7 @@ const Board = {
   /* Shown instead of the models when a provider has none. */
   none(p) {
     const pr = p.probe || {};
-    const [title, text, button] = p.session_only ? ['Models of a Codex account can\'t be listed', 'Set a default model when you import the account.']
+    const [title, text, button] = p.session_only ? ['Models of a signed-in account can\'t be listed', 'Set a default model when you import the account.']
       : !p.key_count ? [`${p.name} has no API key`, 'Paste the key above to see its models.']
       : pr.state === 'scanning' ? ['Getting the models', `Asking ${p.name} for its list.`]
       : pr.checked_at ? [`No models from ${p.name}`, pr.detail || 'It answered with an empty list.', 'Try again']
@@ -129,8 +129,8 @@ const Board = {
       const text = whole ? `It can use any model from ${whole} now. Tick models to choose them yourself.`
         : 'Tick the models it should use. Pick another provider on the left to add more.';
       setHtml(byId('boardHead'), `<span class="board-mark">${AppRail.mark(Board.app, 24)}</span><div><h2>${esc(name)}</h2><p>${esc(text)}</p></div>
-        <button type="button" class="btn btn-sm" data-do="undo"${app?.steps ? '' : ' disabled'} title="Undo the last change to ${esc(name)}">Undo${app?.steps ? ` (${app.steps})` : ''}</button>
-        <button type="button" class="btn btn-sm" data-do="remove"${app?.connected || app?.steps ? '' : ' disabled'}>Remove Exo</button>
+        <button type="button" class="btn btn-sm" data-do="undo"${app?.steps && !Board.saving ? '' : ' disabled'} title="Undo the last change to ${esc(name)}">Undo${app?.steps ? ` (${app.steps})` : ''}</button>
+        <button type="button" class="btn btn-sm" data-do="remove"${(app?.connected || app?.steps) && !Board.saving ? '' : ' disabled'}>Remove Exo</button>
         <button type="button" class="side-btn" data-do="close" aria-label="Close ${esc(name)}">${icon('x', 15)}</button>`);
       setHtml(byId('boardBar'), Board.bar(app));
     }
@@ -156,9 +156,16 @@ const Board = {
     else if (what === 'restart') { await toggleRestartMode(); Board.paint(); }
     else if (what === 'save') await Board.save();
     else {
-      await AppSettings.run(Board.app, what, button);
-      await Promise.all([Context.refresh(), AppSettings.refresh()]);
-      Board.load();
+      const { app } = Board;
+      if (Board.saving || (Board.dirty && !confirm(`Drop your unsaved changes to ${AppRail.name(app)}?`))) return;
+      Board.saving = true;
+      Board.paint();
+      try {
+        await AppSettings.run(app, what, button);
+        await Promise.all([Context.refresh(), AppSettings.refresh()]);
+      } finally { Board.saving = false; }
+      // Another app may have been opened in the meantime.
+      if (Board.app === app) Board.load();
       Board.show();
     }
   },

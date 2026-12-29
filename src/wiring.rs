@@ -403,7 +403,15 @@ pub fn reject_session_only(
     entry: &ProviderEntry,
     harness: &str,
 ) -> Result<(), String> {
-    if pid == crate::auth_import::CODEX
+    use crate::auth_import::{ANTHROPIC, CODEX};
+    let claude = harness.starts_with("Claude");
+    if pid == ANTHROPIC && cfg.sessions.slots(pid, entry).is_some() {
+        return if claude { Ok(()) } else { Err(format!("{} is a Claude account and only works with Claude.", entry.name)) };
+    }
+    if harness == "Codex" {
+        return Ok(());
+    }
+    if pid == CODEX
         || (!entry.keys.iter().any(|k| !k.trim().is_empty())
             && cfg.sessions.slots(pid, entry).is_some())
     {
@@ -427,6 +435,7 @@ pub fn wire_codex(
         return Err("Add a provider with an API key first.".to_string());
     };
     let entry = entry_ref.clone();
+    reject_session_only(cfg, &pid, &entry, "Codex")?;
     let display_name = connection_name(display_name, available_models);
     if !via_proxy && cfg.sessions.slots(&pid, &entry).is_some() {
         return Err("Session credentials require the Exo Switch proxy.".into());
@@ -1657,7 +1666,7 @@ pub fn match_provider_id(
             .get(pid_k)
             .map(|e| {
                 !e.base_url.trim().is_empty()
-                    && (!e.keys.is_empty() || cfg.sessions.slots(pid_k, e).is_some())
+                    && (e.has_key() || cfg.sessions.slots(pid_k, e).is_some())
             })
             .unwrap_or(false)
     };

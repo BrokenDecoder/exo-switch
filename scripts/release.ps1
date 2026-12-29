@@ -41,10 +41,23 @@ Write-Host "      Hygiene audit passed." -ForegroundColor Green
 
 # 3. Build LTO release binary
 Write-Host "[3/5] Building LTO-optimized Windows release binary..." -ForegroundColor Cyan
-cargo build --release
+# Keep this PC's user name out of the programs. Rust and C write source paths into them.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$shortHome = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cargoHome).ShortPath
+$env:CARGO_ENCODED_RUSTFLAGS = @("-Ctarget-feature=+crt-static", "--remap-path-prefix=$cargoHome=cargo",
+    "--remap-path-prefix=$shortHome=cargo", "--remap-path-prefix=$((Get-Location).Path)=exo-switch") -join [char]0x1f
+$env:CL = "/d1trimfile:$shortHome\ /d1trimfile:`"$cargoHome\\`" $env:CL"
+cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed." }
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target
 if ($LASTEXITCODE -ne 0) { throw "Tauri window build failed." }
+$shortUser = Split-Path (Split-Path $shortHome) -Leaf
+foreach ($exe in "target\release\exo-switch.exe", "src-tauri\target\release\exo-switch-ui.exe") {
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path (Get-Location) $exe)))
+    foreach ($name in $env:USERNAME, (Split-Path $env:USERPROFILE -Leaf), $shortUser) {
+        if ($text.IndexOf("Users\$name", [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$exe contains the user name '$name'." }
+    }
+}
 
 # 4. Package dist/ artifacts + SHA256SUMS.txt
 Write-Host "[4/5] Packaging artifacts & SHA256SUMS.txt..." -ForegroundColor Cyan

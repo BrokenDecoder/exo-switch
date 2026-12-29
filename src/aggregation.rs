@@ -21,7 +21,7 @@ pub fn usable(cfg: &ProxyConfig, pid: &str, model: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '"' | '\\'))
         && cfg.providers.get(pid).is_some_and(|e| {
             !e.base_url.trim().is_empty()
-                && (e.keys.iter().any(|k| !k.trim().is_empty())
+                && (e.has_key()
                     || cfg.sessions.slots(pid, e).is_some())
         })
 }

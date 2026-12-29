@@ -263,16 +263,87 @@ fn apply_anthropic_compat_headers(
     }
 }
 
-fn should_bridge_responses_error(status_u16: u16, err_lower: &str) -> bool {
-    matches!(status_u16, 404 | 405 | 501)
-        || (status_u16 == 400
-            && (err_lower.contains("not supported")
-                || err_lower.contains("unsupported")
-                || err_lower.contains("chat/completions")
-                || err_lower.contains("/messages")
-                || err_lower.contains("invalid url")
-                || err_lower.contains("unknown endpoint")))
+/// Whether an error names one of the API formats and says it can't be used, or which one to use.
+fn names_format(err_lower: &str) -> bool {
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    static FORMAT: OnceLock<Regex> = OnceLock::new();
+    // A link to the documentation often has a format in it, whatever the error is about.
+    let link = LINK.get_or_init(|| Regex::new(r"https?://\S+").expect("valid regex"));
+    // "/messages/0/content" is a place in the request and not a format.
+    let format = FORMAT.get_or_init(|| {
+        Regex::new(r"chat[ _/-]?completions?|/responses\b|\bresponses[ _-](?:api|endpoint|format|disabled|only)|/messages(?:$|[^/\w\[])|\bmessages[ _-](?:api|endpoint|format)|:(?:stream)?generatecontent").expect("valid regex")
+    });
+    const SAYS_NO: &[&str] = &[
+        "not support", "n't support", "unsupported", "not_supported", "disabled", "not available", "unavailable", "not enabled",
+        "not allowed", "only support", "supported in", "only accept", "please use", "use /", "use the", "use v1", "instead",
+        "deprecated", "legacy", "invalid url", "not implemented", "unknown endpoint", "not found",
+        "不支持", "仅支持", "只支持", "请使用", "未启用", "禁用", "关闭",
+    ];
+    let text = link.replace_all(err_lower, "");
+    format.is_match(&text) && SAYS_NO.iter().any(|no| text.contains(no))
 }
+
+/// Whether a provider turned a request down because of its format, so that asking in
+/// another one is worth it. A missing model, a wrong key or an empty account is not that.
+fn refuses_format(status: u16, err_lower: &str) -> bool {
+    match status {
+        400 | 403 | 410 | 415 | 422 | 426 | 500 | 503 => {
+            names_format(err_lower) || ["convert_request_failed", "invalid url", "unknown endpoint"].iter().any(|w| err_lower.contains(w))
+        }
+        // The address isn't there, unless the provider talks about something else.
+        404 | 405 | 501 => {
+            names_format(err_lower)
+                || !["model", "deployment", "模型", "balance", "quota", "api key", "api_key"].iter().any(|w| err_lower.contains(w))
+        }
+        _ => false,
+    }
+}
+
+/// The format to try next after `now` was refused, and the request in it. Each is tried once.
+/// A format the user picked is only left when the provider itself names another one.
+fn other_format(
+    entry: &ProviderEntry,
+    status: u16,
+    err_lower: &str,
+    model: &str,
+    body: &Bytes,
+    now: BridgeMode,
+    tried: &mut Vec<BridgeMode>,
+) -> Option<(BridgeMode, Bytes)> {
+    let named = names_format(err_lower) && refuses_format(status, err_lower);
+    let worth_it = if entry.protocol == "auto" {
+        refuses_format(status, err_lower)
+    } else {
+        named
+    };
+    if !worth_it || now == BridgeMode::Gemini {
+        return None;
+    }
+    tried.push(now);
+    let claude = model.to_ascii_lowercase().contains("claude");
+    let mut order = vec![BridgeMode::Chat, BridgeMode::None, BridgeMode::Anthropic];
+    if claude && err_lower.contains("/messages") {
+        order.rotate_right(1);
+    }
+    order.into_iter().filter(|f| !tried.contains(f)).find_map(|f| {
+        let body = match f {
+            BridgeMode::Chat => responses_to_chat_completions(body),
+            BridgeMode::Anthropic => responses_to_anthropic_messages(body),
+            _ => Some(body.clone()),
+        };
+        body.map(|b| (f, b))
+    })
+}
+
+/// Some providers answer an address they don't have with their home page and "200 OK".
+fn is_web_page(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/html"))
+}
+const WEB_PAGE: &[u8] = br#"{"error":{"message":"The provider answered with a web page and not as an API. Check its address in Exo.","type":"proxy_error"}}"#;
+
 use crate::probe::{ModelProbeResult, ProviderProbeState};
 use crate::usage_sync::{append_proxy_event, clear_proxy_events_log, UsageSyncStore};
 use crate::wiring::CodexSyncWatcher;
@@ -1966,26 +2037,21 @@ impl Lines {
     }
 }
 
-fn remember_format(pid: &str, model: &str, sub: &str, mode: BridgeMode) {
-    if mode != BridgeMode::None && sub.eq_ignore_ascii_case("responses") {
-        if let Ok(mut s) = spoken().lock() {
-            s.insert(format!("{pid} {model}"), mode);
-        }
-    }
-}
-fn forget_format(pid: &str, model: &str, status: u16) {
-    if matches!(status, 400 | 404 | 405 | 415 | 422 | 501) {
-        if let Ok(mut s) = spoken().lock() {
-            s.remove(&format!("{pid} {model}"));
-        }
-    }
-}
-
 /// Which format a provider turned out to speak for a model, so that the wrong
-/// one is not tried first on every request.
+/// one is not tried first on every request. The key changes with the provider's settings.
 fn spoken() -> &'static Mutex<HashMap<String, BridgeMode>> {
     static S: OnceLock<Mutex<HashMap<String, BridgeMode>>> = OnceLock::new();
     S.get_or_init(Default::default)
+}
+fn format_key(pid: &str, model: &str, entry: &ProviderEntry) -> String {
+    format!("{pid} {model} {} {}", entry.protocol, entry.base_url)
+}
+fn remember_format(key: &str, tried: &[BridgeMode], mode: BridgeMode) {
+    if !tried.is_empty() {
+        if let Ok(mut s) = spoken().lock() {
+            s.insert(key.to_owned(), mode);
+        }
+    }
 }
 
 fn build_upstream_headers(req_headers: &HeaderMap, api_key: &str) -> reqwest::header::HeaderMap {
@@ -2250,16 +2316,12 @@ const FIRST_SIGN: Duration = Duration::from_secs(3);
 const NEXT_SIGN: Duration = Duration::from_secs(5);
 
 fn wants_stream(body: &[u8]) -> bool {
-    // Inside a JSON string the quotes would be escaped, so this only finds the real field.
-    let mut rest = body;
-    while let Some(i) = rest.windows(8).position(|w| w == b"\"stream\"") {
-        rest = &rest[i + 8..];
-        let mut after = rest.iter().filter(|b| !b.is_ascii_whitespace());
-        if after.next() == Some(&b':') && after.next() == Some(&b't') {
-            return true;
-        }
+    // Only the request's own field counts: a tool call may have one called "stream" too.
+    #[derive(Deserialize)]
+    struct Asked {
+        stream: Option<Value>,
     }
-    false
+    serde_json::from_slice::<Asked>(body).is_ok_and(|asked| asked.stream == Some(Value::Bool(true)))
 }
 
 /// An error, in the way a stream of this format reports one.
@@ -2317,7 +2379,7 @@ pub async fn proxy_forward(
 ) -> Response {
     let sub = subpath.trim_start_matches('/').to_ascii_lowercase();
     if method != Method::POST || !is_inference_path(&sub) || !wants_stream(&body_bytes) {
-        return forward(
+        return forward_any_format(
             state,
             explicit_pid,
             subpath,
@@ -2328,7 +2390,7 @@ pub async fn proxy_forward(
         )
         .await;
     }
-    let mut work = Box::pin(forward(
+    let mut work = Box::pin(forward_any_format(
         state,
         explicit_pid,
         subpath,
@@ -2429,6 +2491,111 @@ async fn keep_alive(body: Body, tx: &mpsc::Sender<Result<Bytes, std::io::Error>>
     }
 }
 
+/// Providers and models that turned down an app's own format, with that format.
+fn converted() -> &'static Mutex<HashSet<String>> {
+    static S: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Sends a request the way the app wrote it. If the provider turns the format down, the
+/// request is converted and sent once more, and later ones are converted right away.
+/// `forward` then finds the format that the provider does take.
+async fn forward_any_format(
+    state: Arc<AppState>,
+    explicit_pid: Option<String>,
+    subpath: String,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let found = crate::wire::inbound(&subpath, &method, uri.query()).and_then(|inbound| {
+        let cfg = state.config_snapshot();
+        let (model, _) = extract_request_meta(&body, None, &subpath);
+        let model = match &inbound {
+            crate::wire::Inbound::Gemini { call, .. } => call.model.clone(),
+            _ => model,
+        };
+        let (pid, model) = match crate::aggregation::parse(&model) {
+            Some((pid, bare)) => (Some(pid.to_owned()), bare.to_owned()),
+            None => (explicit_pid.clone(), model),
+        };
+        let (pid, entry, _) = resolve_active_provider(&cfg, pid.as_deref())?;
+        if cfg.sessions.slots(&pid, entry).is_some() {
+            return None;
+        }
+        // Where the format is known to be right, only the provider's own words count.
+        let right = entry.protocol != "auto" || crate::wire::native_path(&subpath, entry);
+        let kind = std::mem::discriminant(&inbound);
+        Some((format!("{} {kind:?}", format_key(&pid, &model, entry)), right, inbound))
+    });
+    let Some((key, right, inbound)) = found else {
+        return forward(state, explicit_pid, subpath, method, uri, headers, body).await;
+    };
+    let known = converted().lock().is_ok_and(|s| s.contains(&key));
+    let as_written = || {
+        forward(
+            state.clone(),
+            explicit_pid.clone(),
+            subpath.clone(),
+            method.clone(),
+            uri.clone(),
+            headers.clone(),
+            body.clone(),
+        )
+    };
+    let mut refusal = None;
+    if !known {
+        let res = as_written().await;
+        if res.status().is_success() {
+            return res;
+        }
+        let (parts, text) = res.into_parts();
+        let text = axum::body::to_bytes(text, 1 << 20).await.unwrap_or_default();
+        let lower = String::from_utf8_lossy(&text).to_lowercase();
+        let refused = refuses_format(parts.status.as_u16(), &lower) && (!right || names_format(&lower));
+        let res = Response::from_parts(parts, Body::from(text));
+        if !refused {
+            return res;
+        }
+        refusal = Some(res);
+    }
+    let Some(translated) = crate::wire::to_responses(&inbound, &body) else {
+        // It uses something Responses has no equal for, so the provider has the last word.
+        return match refusal {
+            Some(res) => res,
+            None => as_written().await,
+        };
+    };
+    let mut plain = headers.clone();
+    crate::wire::drop_format_headers(&mut plain);
+    let res = forward(
+        state.clone(),
+        explicit_pid.clone(),
+        "responses".into(),
+        method.clone(),
+        Uri::from_static("/v1/responses"),
+        plain,
+        translated,
+    )
+    .await;
+    let status = res.status().as_u16();
+    if let Ok(mut s) = converted().lock() {
+        if res.status().is_success() {
+            if s.insert(key.clone()) {
+                trace_line(&format!("PROTO_BRIDGE    | {key} | refused the app's own format -> converting"));
+            }
+        } else if matches!(status, 404 | 405 | 501) {
+            s.remove(&key);
+        }
+    }
+    match refusal {
+        // No format worked, so the first answer says the most.
+        Some(first) if matches!(status, 400 | 404 | 405 | 415 | 422 | 501) => first,
+        _ => crate::wire::answer(res, &inbound).await,
+    }
+}
+
 async fn forward(
     state: Arc<AppState>,
     explicit_pid: Option<String>,
@@ -2521,7 +2688,7 @@ async fn forward_routed(
                     && !blocked(m, &cfg_snap.blocked_models)
                     && cfg_snap.providers.get(pid).is_some_and(|e| {
                         !e.base_url.trim().is_empty()
-                            && (e.keys.iter().any(|k| !k.trim().is_empty())
+                            && (e.has_key()
                                 || cfg_snap.sessions.slots(pid, e).is_some())
                     });
                 ok.then(|| (pid.to_owned(), m.to_owned()))
@@ -2615,7 +2782,7 @@ async fn forward_routed(
         return (StatusCode::BAD_REQUEST, Json(json!({"error":{"message":"Session imports are for inference only. Codex OAuth requires streaming Responses."}}))).into_response();
     }
     if primary_base.is_empty()
-        || (session.is_none() && !primary_entry.keys.iter().any(|k| !k.trim().is_empty()))
+        || (session.is_none() && !primary_entry.has_key())
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2786,7 +2953,8 @@ async fn forward_routed(
             continue;
         }
         let base_url = normalize_base_url(&entry.base_url);
-        let keys = session.as_deref().unwrap_or(&entry.keys);
+        let own_keys = entry.request_keys();
+        let keys = session.as_deref().unwrap_or(&own_keys);
         if base_url.is_empty() || !keys.iter().any(|k| !k.trim().is_empty()) {
             continue;
         }
@@ -2951,16 +3119,19 @@ async fn forward_routed(
                     BridgeMode::Anthropic
                 }
                 _ if base_l.contains("deepseek.com") => BridgeMode::Chat,
-                _ if entry.stealth_mode => BridgeMode::None,
-                _ => spoken()
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.get(&format!("{cand_pid} {sent_model}")).copied())
-                    .unwrap_or(BridgeMode::None),
+                _ => BridgeMode::None,
             }
         } else {
             BridgeMode::None
         };
+
+        let switches = track_inference && session.is_none() && clean_sub.trim_end_matches('/').eq_ignore_ascii_case("responses");
+        let mut tried_formats: Vec<BridgeMode> = Vec::new();
+        if switches {
+            if let Some(known) = spoken().lock().ok().and_then(|s| s.get(&format_key(cand_pid, &sent_model, entry)).copied()) {
+                bridge_mode = known;
+            }
+        }
 
         match bridge_mode {
             BridgeMode::Anthropic => {
@@ -3180,7 +3351,11 @@ async fn forward_routed(
 
                 match resp_res {
                     Ok(upstream_resp) => {
-                        let status_u16 = upstream_resp.status().as_u16();
+                        let web_page = track_inference && is_web_page(upstream_resp.headers());
+                        let status_u16 = match upstream_resp.status().as_u16() {
+                            200 if web_page => 404,
+                            status => status,
+                        };
                         if status_u16 != 200 {
                             let ct = upstream_resp
                                 .headers()
@@ -3206,9 +3381,12 @@ async fn forward_routed(
                                 .and_then(|v| v.to_str().ok())
                                 .unwrap_or("")
                                 .to_string();
-                            let err_bytes = upstream_resp.bytes().await.unwrap_or_default();
+                            let was_ok = upstream_resp.status().is_success();
+                            let mut err_bytes = upstream_resp.bytes().await.unwrap_or_default();
+                            if web_page && was_ok {
+                                err_bytes = Bytes::from_static(WEB_PAGE);
+                            }
 
-                            forget_format(cand_pid, &sent_model, status_u16);
                             last_status =
                                 StatusCode::from_u16(status_u16).unwrap_or(StatusCode::BAD_GATEWAY);
                             last_body = err_bytes.clone();
@@ -3226,74 +3404,21 @@ async fn forward_routed(
                                 }
                             }
 
-                            // Auto-bridge /responses -> /chat/completions or /messages (Claude/DeepSeek)
-                            if !entry.stealth_mode
-                                && clean_sub.eq_ignore_ascii_case("responses")
-                                && !entry.protocol.eq_ignore_ascii_case("responses")
-                                && should_bridge_responses_error(status_u16, &err_lower)
-                            {
-                                let is_claude = sent_model.to_ascii_lowercase().contains("claude");
-                                if bridge_mode == BridgeMode::None {
-                                    if is_claude && err_lower.contains("/messages") {
-                                        if let Some(bridged) =
-                                            responses_to_anthropic_messages(&base_body)
-                                        {
-                                            bridge_mode = BridgeMode::Anthropic;
-                                            req_body = bridged;
-                                            state.mark_route_flags(
-                                                rec_id,
-                                                cand_pid,
-                                                &provider_name,
-                                                is_failover,
-                                                true,
-                                            );
-                                            trace_line(&format!(
-                                                "PROTO_BRIDGE    | pid={:<11} | /responses returned {} -> bridging to /messages (Anthropic)",
-                                                cand_pid, status_u16
-                                            ));
-                                            continue;
-                                        }
+                            if switches {
+                                let next = other_format(entry, status_u16, &err_lower, &sent_model, &base_body, bridge_mode, &mut tried_formats);
+                                if let Some((mode, body)) = next {
+                                    trace_line(&format!("PROTO_BRIDGE    | pid={cand_pid:<11} | {bridge_mode:?} refused with {status_u16} -> {mode:?}"));
+                                    bridge_mode = mode;
+                                    req_body = body;
+                                    if thinking.is_some() || bridge_mode == BridgeMode::Chat {
+                                        req_body = crate::thinking::fit(cand_pid, &sent_model, req_body);
                                     }
-                                    if let Some(bridged) = responses_to_chat_completions(&base_body)
-                                    {
-                                        bridge_mode = BridgeMode::Chat;
-                                        req_body = bridged;
-                                        state.mark_route_flags(
-                                            rec_id,
-                                            cand_pid,
-                                            &provider_name,
-                                            is_failover,
-                                            true,
-                                        );
-                                        trace_line(&format!(
-                                            "PROTO_BRIDGE    | pid={:<11} | /responses returned {} -> bridging to /chat/completions",
-                                            cand_pid, status_u16
-                                        ));
-                                        continue;
-                                    }
-                                } else if bridge_mode == BridgeMode::Chat && is_claude {
-                                    if let Some(bridged) =
-                                        responses_to_anthropic_messages(&base_body)
-                                    {
-                                        bridge_mode = BridgeMode::Anthropic;
-                                        req_body = bridged;
-                                        state.mark_route_flags(
-                                            rec_id,
-                                            cand_pid,
-                                            &provider_name,
-                                            is_failover,
-                                            true,
-                                        );
-                                        trace_line(&format!(
-                                            "PROTO_BRIDGE    | pid={:<11} | /chat/completions returned {} -> bridging to /messages (Anthropic)",
-                                            cand_pid, status_u16
-                                        ));
-                                        continue;
-                                    }
+                                    state.mark_route_flags(rec_id, cand_pid, &provider_name, is_failover, true);
+                                    continue;
                                 }
                             }
 
-                            if status_u16 == 400
+if status_u16 == 400
                                 && !stripped_compat
                                 && (err_lower.contains("additional_tools")
                                     || err_lower.contains("previous_response_id")
@@ -3476,7 +3601,7 @@ async fn forward_routed(
                         }
 
                         // 200 OK streaming
-                        remember_format(cand_pid, &sent_model, clean_sub, bridge_mode);
+                        remember_format(&format_key(cand_pid, &sent_model, entry), &tried_formats, bridge_mode);
                         let seat = StreamSeat::take(&slot);
                         state.circuit_breaker.record_success(cand_pid);
                         state.mark_ttft(rec_id, req_started.elapsed().as_millis() as u64);
@@ -4317,7 +4442,11 @@ async fn forward_routed(
 
             match resp_res {
                 Ok(upstream_resp) => {
-                    let status_u16 = upstream_resp.status().as_u16();
+                    let web_page = track_inference && is_web_page(upstream_resp.headers());
+                        let status_u16 = match upstream_resp.status().as_u16() {
+                            200 if web_page => 404,
+                            status => status,
+                        };
                     let ct = upstream_resp
                         .headers()
                         .get("content-type")
@@ -4484,6 +4613,7 @@ async fn forward_routed(
                     }
 
                     let resp_bytes = match upstream_resp.bytes().await {
+                        Ok(_) if web_page && status_u16 == 404 => Bytes::from_static(WEB_PAGE),
                         Ok(b) => b,
                         Err(_) => {
                             // Cut off halfway: an empty "OK" would look like a finished answer.
@@ -4501,6 +4631,7 @@ async fn forward_routed(
                     };
 
                     if status_u16 == 200 {
+                        remember_format(&format_key(cand_pid, &sent_model, entry), &tried_formats, bridge_mode);
                         state.circuit_breaker.record_success(cand_pid);
                         state.mark_ttft(rec_id, req_started.elapsed().as_millis() as u64);
 
@@ -4625,57 +4756,21 @@ async fn forward_routed(
                         }
                     }
 
-                    if !entry.stealth_mode
-                        && track_inference
-                        && clean_sub.eq_ignore_ascii_case("responses")
-                        && !entry.protocol.eq_ignore_ascii_case("responses")
-                        && should_bridge_responses_error(status_u16, &err_lower)
-                    {
-                        let is_claude = sent_model.to_ascii_lowercase().contains("claude");
-                        if bridge_mode == BridgeMode::None {
-                            if is_claude && err_lower.contains("/messages") {
-                                if let Some(bridged) = responses_to_anthropic_messages(&base_body) {
-                                    bridge_mode = BridgeMode::Anthropic;
-                                    req_body = bridged;
-                                    state.mark_route_flags(
-                                        rec_id,
-                                        cand_pid,
-                                        &provider_name,
-                                        is_failover,
-                                        true,
-                                    );
-                                    continue;
-                                }
+                    if switches {
+                        let next = other_format(entry, status_u16, &err_lower, &sent_model, &base_body, bridge_mode, &mut tried_formats);
+                        if let Some((mode, body)) = next {
+                            trace_line(&format!("PROTO_BRIDGE    | pid={cand_pid:<11} | {bridge_mode:?} refused with {status_u16} -> {mode:?}"));
+                            bridge_mode = mode;
+                            req_body = body;
+                            if thinking.is_some() || bridge_mode == BridgeMode::Chat {
+                                req_body = crate::thinking::fit(cand_pid, &sent_model, req_body);
                             }
-                            if let Some(bridged) = responses_to_chat_completions(&base_body) {
-                                bridge_mode = BridgeMode::Chat;
-                                req_body = bridged;
-                                state.mark_route_flags(
-                                    rec_id,
-                                    cand_pid,
-                                    &provider_name,
-                                    is_failover,
-                                    true,
-                                );
-                                continue;
-                            }
-                        } else if bridge_mode == BridgeMode::Chat && is_claude {
-                            if let Some(bridged) = responses_to_anthropic_messages(&base_body) {
-                                bridge_mode = BridgeMode::Anthropic;
-                                req_body = bridged;
-                                state.mark_route_flags(
-                                    rec_id,
-                                    cand_pid,
-                                    &provider_name,
-                                    is_failover,
-                                    true,
-                                );
-                                continue;
-                            }
+                            state.mark_route_flags(rec_id, cand_pid, &provider_name, is_failover, true);
+                            continue;
                         }
                     }
 
-                    if track_inference
+if track_inference
                         && status_u16 == 400
                         && !stripped_compat
                         && (err_lower.contains("additional_tools")
@@ -4935,6 +5030,20 @@ mod reasoning_loop_guard_tests {
             }
         });
         format!("event: response.output_item.done\ndata: {}\n\n", payload)
+    }
+
+    #[test]
+    fn only_the_requests_own_stream_field_counts() {
+        for (body, streams) in [
+            (r#"{"model":"m","stream":true}"#, true),
+            (r#"{"stream" : true, "messages":[]}"#, true),
+            (r#"{"stream":false,"messages":[{"content":[{"type":"tool_use","input":{"stream":true}}]}]}"#, false),
+            (r#"{"contents":[{"parts":[{"functionCall":{"args":{"stream": true}}}]}]}"#, false),
+            (r#"{"stream":null}"#, false),
+            ("not json", false),
+        ] {
+            assert_eq!(wants_stream(body.as_bytes()), streams, "{body}");
+        }
     }
 
     #[test]

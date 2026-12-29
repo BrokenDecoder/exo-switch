@@ -302,7 +302,10 @@ const Chats = {
     }
   },
   copy() { return this.put(this.chat.info.command, this.chat.info.command); },
-  copyOne(button) { return this.put(this.chat.messages[button.dataset.at].text, 'this message'); },
+  copyOne(button) {
+    const { text, cut } = this.chat.messages[button.dataset.at];
+    return this.put(text, cut ? 'the part shown here. This message is longer: copy the whole chat to get all of it' : 'this message');
+  },
   copyCode(button) { return this.put(button.closest('.ch-code').querySelector('pre').textContent, 'this code'); },
 
   show(button) {

@@ -469,7 +469,7 @@ async fn ask(
     stop: watch::Receiver<u64>,
     mut on_text: impl FnMut(&Reply) + Send,
 ) -> Result<Reply, String> {
-    let key = entry.keys.iter().map(|k| k.trim()).find(|k| !k.is_empty()).unwrap_or_default().to_string();
+    let key = entry.request_keys().iter().map(|k| k.trim()).find(|k| !k.is_empty()).unwrap_or_default().to_string();
     if key.is_empty() {
         return Err("This provider has no API key.".into());
     }
@@ -1032,7 +1032,7 @@ fn in_use(state: &AppState) -> Option<Target> {
             && cfg
                 .providers
                 .get(agg_pid)
-                .is_some_and(|e| e.keys.iter().any(|k| !k.trim().is_empty()))
+                .is_some_and(|e| e.has_key())
         {
             return Some(Target {
                 pid: agg_pid.to_string(),
@@ -1041,7 +1041,7 @@ fn in_use(state: &AppState) -> Option<Target> {
         }
     }
     let (pid, entry, _) = resolve_active_provider(&cfg, None)?;
-    if pid == crate::auth_import::CODEX || !entry.keys.iter().any(|k| !k.trim().is_empty()) {
+    if pid == crate::auth_import::CODEX || !entry.has_key() {
         return None;
     }
     let listed = state.probe_states.lock().ok()?.get(&pid).map(|p| p.models.clone()).unwrap_or_default();

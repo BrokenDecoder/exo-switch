@@ -381,6 +381,11 @@ mod tests {
         let mut h = HeaderMap::new();
         assert!(cfg.sessions.authorize(ANTHROPIC, &slots[0], &mut h));
         assert_eq!(h["authorization"], "Bearer synthetic-local-fixture");
+        let entry = entry.clone();
+        for (app, works) in [("Claude Desktop & Code", true), ("Claude Code", true), ("Codex", false), ("OpenCode", false)] {
+            assert_eq!(crate::wiring::reject_session_only(&cfg, ANTHROPIC, &entry, app).is_ok(), works, "{app}");
+        }
+        let entry = cfg.providers.get_mut(ANTHROPIC).unwrap();
         entry.mirror_urls.push("https://invalid.example/v1".into());
         assert!(cfg.sessions.slots(ANTHROPIC, entry).is_none());
         assert!(!serde_json::to_string(&cfg)
@@ -393,6 +398,9 @@ mod tests {
         let mut cfg = ProxyConfig::default();
         assert_eq!(add(&mut cfg, fixture()), Ok(3));
         assert_eq!(add(&mut cfg, fixture()), Ok(0));
+        for (app, works) in [("Codex", true), ("Claude Code", false), ("OpenCode", false)] {
+            assert_eq!(crate::wiring::reject_session_only(&cfg, CODEX, &cfg.providers[CODEX], app).is_ok(), works, "{app}");
+        }
         let serialized = serde_json::to_string(&cfg).unwrap();
         assert!(
             !serialized.contains("synthetic")

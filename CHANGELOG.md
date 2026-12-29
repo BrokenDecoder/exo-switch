@@ -1,8 +1,8 @@
 # Changelog
 
-## A1 | 2026-12-29 | Many Providers, Balances & Safer Tool Calls
+## Alpha 2A | 2026-12-29 | Many Providers, Balances & Safer Tool Calls
 
-The first alpha. Every app can use models from several providers at once, and tools work across Claude, Gemini and Chat Completions providers.
+Every app can use models from several providers at once, and tools work across Claude, Gemini and Chat Completions providers.
 
 ### New
 - Connect an app to models from several providers at once, undo changes to its settings step by step, or remove Exo from it.
@@ -43,6 +43,18 @@ The first alpha. Every app can use models from several providers at once, and to
 - Expand Decacher into prompt-key, session-affinity, prompt-nonce and aggressive modes with per-provider overrides.
 
 ### Fixed
+- Use Ollama, LM Studio, vLLM and other servers on this PC without entering a key.
+- Give imported Claude accounts only to Claude and Codex accounts only to Codex, and say so correctly.
+- Keep the parameters of tools when Gemini CLI uses a provider with another format.
+- Decide whether an answer is streamed from the request itself, not from a tool call inside it.
+- Don't switch to a provider that is at its limit, and find a backup for Claude models with the long context.
+- Remove Exo from app settings that use its IPv6 address too.
+- A skill repository that can't be read no longer keeps the others waiting, and Undo and Remove Exo wait for a running save.
+- Shortcuts made from the portable folder start the program in it, and the programs no longer need Microsoft's runtime.
+- Any app works with any provider, whatever format it speaks. When a provider refuses an app's format (Responses, Chat Completions, Claude or Gemini), Exo converts the request to one it accepts and remembers it. This fixes OpenCode with providers that only accept Responses.
+- Opening Exo from the tray shows the window that is already open instead of opening another one.
+- The minimize, maximize and close buttons are full size, sit in the corner and stay visible in narrow windows.
+- The page keeps working when Exo doesn't answer or answers with an error, and a click that got no answer says so.
 - Fix ZCode not showing the models Exo gave it, also when its data folder was moved. Save the models for ZCode again under Apps to repair its settings.
 - Fix Gemini CLI asking for a Google sign-in and never using Exo, Hermes on Windows not finding Exo's settings, and Grok Build failing with Claude and Chat Completions providers. Save the models for Gemini CLI and Hermes again under Apps to repair their settings.
 - Fix Codex being unable to run commands or edit files with models from Claude, Chat Completions and Gemini providers. Save the models for Codex again under Apps to repair its model list.

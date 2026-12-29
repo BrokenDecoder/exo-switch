@@ -14,7 +14,7 @@ const PROVIDER: &str = "exoproxy";
 
 fn is_exo_url(text: &str) -> bool {
     static URL: OnceLock<Regex> = OnceLock::new();
-    URL.get_or_init(|| Regex::new(r"(?:127\.0\.0\.1|localhost):\d+/p/").expect("valid regex"))
+    URL.get_or_init(|| Regex::new(r"(?:127\.0\.0\.1|localhost|\[::1\]):\d+/p/").expect("valid regex"))
         .is_match(text)
 }
 

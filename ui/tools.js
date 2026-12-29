@@ -47,10 +47,7 @@ const Tools = {
       if (!button || button.disabled) return;
       const { part, act } = button.dataset;
       if (part) {
-        // Nothing of the old part may be clicked while the new one loads.
-        if (part !== this.part) { setHtml(byId('tlBody'), ''); setHtml(byId('tlActs'), ''); this.rows = []; }
-        this.part = part;
-        this.shown = this.PAGE;
+        this.go(part);
         this.load();
       }
       const other = this.other();
@@ -79,6 +76,13 @@ const Tools = {
     scan: ['On this PC', 'Skills and MCP servers that other programs, projects and plugins already have. Exo copies what you tick and leaves the originals alone.'],
     find: ['Find skills', 'Install skills from GitHub repositories and skills.sh.'],
     plugins: ['App plugins', 'The apps\' own plugins and marketplaces.'],
+  },
+
+  /// Opens a part. Nothing of the old one may be clicked while the new one loads.
+  go(part) {
+    if (part !== this.part && byId('tlBody')) { setHtml(byId('tlBody'), ''); setHtml(byId('tlActs'), ''); this.rows = []; }
+    this.part = part;
+    this.shown = this.PAGE;
   },
 
   /// The parts that have a file of their own.
@@ -341,7 +345,7 @@ const Tools = {
     if (!command && !url) throw new Error('nothing to use');
     const kind = doc.type || doc.transport;
     const type = command ? 'stdio' : kind === 'sse' ? 'sse' : 'http';
-    return [name, { type, command, args: [...rest, ...(doc.args || [])], env: doc.env || doc.environment, cwd: doc.cwd, url, headers: doc.headers }];
+    return [name, { type, command, args: [...rest, ...[].concat(doc.args || [])], env: doc.env || doc.environment, cwd: doc.cwd, url, headers: doc.headers }];
   },
 
   paste(text) {
