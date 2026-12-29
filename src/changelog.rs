@@ -6,11 +6,11 @@ use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::updater::{is_valid_repo_slug, parse_semver, APP_VERSION};
+use crate::updater::{is_valid_repo_slug, parse_semver, APP_VERSION, BUILD_NAME};
 
 const BUNDLED: &str = include_str!("../CHANGELOG.md");
 const FRESH_FOR: Duration = Duration::from_secs(15 * 60);
-const MAX_ITEMS: usize = 14;
+const MAX_ITEMS: usize = 40;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 struct Section {
@@ -178,6 +178,11 @@ async fn fetch(client: &reqwest::Client, repo: &str) -> Result<Vec<Release>, &'s
 
 /// Notes shipped with the build win over GitHub's for the same version; GitHub
 /// adds the link and any release this build doesn't know about.
+/// This build has a name and not a number. It comes right after the release it is based on.
+fn place(version: &str) -> (u64, u64, u64) {
+    parse_semver(if version == BUILD_NAME { APP_VERSION } else { version })
+}
+
 fn merge(mut ours: Vec<Release>, theirs: Vec<Release>) -> Vec<Release> {
     for r in theirs {
         match ours.iter_mut().find(|o| parse_semver(&o.version) == parse_semver(&r.version)) {
@@ -185,7 +190,7 @@ fn merge(mut ours: Vec<Release>, theirs: Vec<Release>) -> Vec<Release> {
             None => ours.push(r),
         }
     }
-    ours.sort_by_key(|r| std::cmp::Reverse(parse_semver(&r.version)));
+    ours.sort_by_key(|r| std::cmp::Reverse(place(&r.version)));
     ours
 }
 
@@ -217,14 +222,13 @@ pub async fn changelog(client: &reqwest::Client, repo: &str, refresh: bool) -> V
     let releases: Vec<Value> = merge(bundled(), remote)
         .into_iter()
         .map(|r| {
-            let v = parse_semver(&r.version);
             let mut out = serde_json::to_value(&r).unwrap_or_default();
-            out["installed"] = json!(v == current);
-            out["newer"] = json!(v > current);
+            out["installed"] = json!(r.version == BUILD_NAME);
+            out["newer"] = json!(place(&r.version) > current);
             out
         })
         .collect();
-    json!({ "ok": true, "current": APP_VERSION, "repo": repo, "status": status, "releases": releases })
+    json!({ "ok": true, "current": BUILD_NAME, "repo": repo, "status": status, "releases": releases })
 }
 
 #[cfg(test)]
@@ -234,7 +238,7 @@ mod tests {
     #[test]
     fn shipped_notes_cover_this_version() {
         let all = bundled();
-        assert_eq!(all[0].version, APP_VERSION);
+        assert_eq!((all[0].version.as_str(), all[1].version.as_str()), (BUILD_NAME, APP_VERSION));
         for r in &all {
             assert_eq!(r.date.len(), 10, "{}", r.version);
             assert!(!r.title.is_empty() && !r.summary.is_empty() && !r.sections.is_empty());
@@ -263,8 +267,9 @@ mod tests {
         let list = merge(bundled(), gh.as_array().unwrap().iter().filter_map(from_github).collect());
         assert_eq!((list[0].version.as_str(), list[0].date.as_str()), ("9.0.0", "2027-01-01"));
         assert_eq!(list[0].url, "");
-        assert_eq!(list[1].url, "https://github.com/Exortal/exo-switch/releases/tag/v2.0.3");
-        assert_ne!(list[1].title, "Other title");
+        assert_eq!((list[1].version.as_str(), list[1].url.as_str()), (BUILD_NAME, ""));
+        assert_eq!(list[2].url, "https://github.com/Exortal/exo-switch/releases/tag/v2.0.3");
+        assert_ne!(list[2].title, "Other title");
         assert_eq!(list.len(), bundled().len() + 1);
     }
 }

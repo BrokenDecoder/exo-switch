@@ -23,7 +23,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+/// The release this build is based on. Updates are compared with it.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// What this build calls itself, as in CHANGELOG.md.
+pub const BUILD_NAME: &str = "A1";
 const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
 static APPLY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -437,19 +440,19 @@ fn build_check_result(
         )
     } else if is_newer && !has_auto_asset {
         format!(
-            "Exo Switch v{} is available (you have v{}), but no verified prebuilt asset for {}/{} was found. Download manually from GitHub.",
+            "Exo Switch v{} is available (you have Version {}), but no verified prebuilt asset for {}/{} was found. Download manually from GitHub.",
             latest_ver,
-            APP_VERSION,
+            BUILD_NAME,
             std::env::consts::OS,
             std::env::consts::ARCH
         )
     } else if is_newer {
         format!(
-            "Exo Switch v{} is available (you have v{}).",
-            latest_ver, APP_VERSION
+            "Exo Switch v{} is available (you have Version {}).",
+            latest_ver, BUILD_NAME
         )
     } else {
-        format!("You are running the latest release (v{}).", APP_VERSION)
+        format!("You are running Version {BUILD_NAME}. There is no newer release.")
     };
 
     UpdateCheckResult {
@@ -627,7 +630,7 @@ pub async fn check_latest_release(client: &reqwest::Client, repo: &str) -> Updat
         return base_result(
             repo_clean,
             "up_to_date",
-            format!("You are running the latest stable release (v{}).", APP_VERSION),
+            format!("You are running Version {BUILD_NAME}. There is no newer stable release."),
             true,
         );
     }

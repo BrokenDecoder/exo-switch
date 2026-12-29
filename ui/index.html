@@ -2700,15 +2700,16 @@ function renderSettings() {
   if (repoEl && document.activeElement !== repoEl) repoEl.value = st.update_repo || '';
   if (S.version) {
     const vp = document.getElementById('lblVersionPill');
-    if (vp && !window._updInfo?.isNewer) { vp.textContent = 'v' + S.version; vp.parentElement.title = 'Version v' + S.version; }
+    if (vp && !window._updInfo?.isNewer) { vp.textContent = versionLabel(); vp.parentElement.title = versionLabel(); }
     const cv = document.getElementById('updCurVer');
-    if (cv) cv.textContent = 'v' + S.version;
+    if (cv) cv.textContent = versionLabel();
   }
   document.getElementById('btnRestoreCodex').style.display = S.has_codex_backup ? 'inline-flex' : 'none';
 
 }
 
 // API Calls
+const versionLabel = () => 'Version ' + (S.build_name || S.version || '—');
 let _bootVersion = '';
 let _autoCheckScheduled = false;
 let shownSettingsNotice = '';
@@ -2716,18 +2717,18 @@ async function fetchState() {
   const r = await fetch('/_api/state');
   S = await r.json();
   if (S.version) {
-    if (_bootVersion && _bootVersion !== S.version) {
+    if (_bootVersion && _bootVersion !== versionLabel()) {
       location.reload();
       return;
     }
-    _bootVersion = S.version;
+    _bootVersion = versionLabel();
     const curEl = document.getElementById('updCurVer');
-    if (curEl) curEl.textContent = 'v' + S.version;
+    if (curEl) curEl.textContent = versionLabel();
     const pillTxt = document.getElementById('lblVersionPill');
     const pill = document.getElementById('btnUpdatePill');
     if (pillTxt && !window._updInfo?.isNewer) {
-      pillTxt.textContent = 'v' + S.version;
-      if (pill) pill.title = 'Version v' + S.version;
+      pillTxt.textContent = versionLabel();
+      if (pill) pill.title = versionLabel();
     }
   }
   applyMascotSetting();
@@ -4182,7 +4183,7 @@ function renderUpdateProgress(p) {
 
 function openUpdateModal(autoCheck = false) {
   const curEl = document.getElementById('updCurVer');
-  if (curEl && S.version) curEl.textContent = 'v' + S.version;
+  if (curEl && S.version) curEl.textContent = versionLabel();
   document.getElementById('updateModal').classList.add('open');
   document.body.classList.add('modal-open');
   if (!_updApplying && (autoCheck || !window._updInfo)) checkForUpdates(false);
@@ -4237,7 +4238,7 @@ async function checkForUpdates(showToast = false, useInputRepo = false) {
     const isNewer = d.state === 'update_available';
     window._updInfo = { ...d, isNewer };
 
-    if (curEl && (d.current_version || S.version)) curEl.textContent = 'v' + (d.current_version || S.version);
+    if (curEl && (d.current_version || S.version)) curEl.textContent = versionLabel();
     if (latEl) latEl.textContent = d.latest_version ? ('v' + d.latest_version) : '—';
     if (verEl) {
       verEl.textContent = d.checksum_url ? 'SHA-256 Ready' : 'Manual';
@@ -4268,9 +4269,9 @@ async function checkForUpdates(showToast = false, useInputRepo = false) {
     }
     if (pill && pillTxt) {
       pill.classList.toggle('has-update', isNewer);
-      const verLabel = d.current_version || S.version || '—';
-      pillTxt.textContent = isNewer ? ('Update v' + d.latest_version) : ('v' + verLabel);
-      pill.title = isNewer ? `Update available: v${d.latest_version}` : `Version v${verLabel}`;
+      const verLabel = versionLabel();
+      pillTxt.textContent = isNewer ? ('Update v' + d.latest_version) : verLabel;
+      pill.title = isNewer ? `Update available: v${d.latest_version}` : verLabel;
     }
     if (showToast && d.message) toast(d.message);
   } catch (e) {

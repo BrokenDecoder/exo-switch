@@ -784,7 +784,7 @@ const Changelog = {
     const safeUrl = (typeof r.url === 'string' && /^https:\/\//i.test(r.url)) ? r.url : '';
     const cols = r.sections.map((s) => `<section><h4>${esc(s.title)}</h4><ul>${s.items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></section>`).join('');
     const changed = setHtml(byId('clCard'), `
-      <header><span class="cl-tag">v${esc(r.version)}</span><time>${Changelog.day(r.date, true)}</time>
+      <header><span class="cl-tag">Version ${esc(r.version)}</span><time>${Changelog.day(r.date, true)}</time>
         <span class="cl-side">${r.installed ? '<span class="cl-now">Installed</span>' : ''}${r.newer ? '<button class="btn btn-primary btn-sm" onclick="openUpdateModal(true)">Update</button>' : ''}${safeUrl ? `<a class="btn btn-sm" href="${esc(safeUrl)}" target="_blank" rel="noopener">View on GitHub</a>` : ''}</span></header>
       <h2>${esc(r.title)}</h2>${r.summary ? `<p class="cl-sum">${esc(r.summary)}</p>` : ''}
       ${Changelog.timeline(all, r)}<div class="cl-cols">${cols}</div>`);
@@ -808,7 +808,7 @@ const Changelog = {
     }
     const bars = rows.map(({ r, from, to }) => {
       const left = Math.min(at(from), 78);
-      return `<div class="tl-bar ${r.version === sel.version ? 'on' : ''}" style="margin-left:${left}%;width:max(${at(to) - at(from)}%, 92px)"><b>v${esc(r.version)}</b></div>`;
+      return `<div class="tl-bar ${r.version === sel.version ? 'on' : ''}" style="margin-left:${left}%;width:max(${at(to) - at(from)}%, 92px)"><b>${/^\d/.test(r.version) ? 'v' : ''}${esc(r.version)}</b></div>`;
     }).join('');
     return `<figure class="tl"><figcaption><b>Release timeline</b><span>${rows.length} releases</span></figcaption>
       <div class="tl-body"><div class="tl-grid">${grid}</div><div class="tl-now" style="left:${at(now + DAY / 2)}%"></div>${bars}</div></figure>`;

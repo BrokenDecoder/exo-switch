@@ -56,7 +56,7 @@ use crate::config::{
 };
 use crate::updater::{
     check_latest_release, download_and_stage_update, is_valid_repo_slug, ApplyUpdateReq,
-    APP_VERSION,
+    APP_VERSION, BUILD_NAME,
 };
 use crate::features::{
     clear_env_conflicts, scan_env_conflicts, speedtest_provider_mirrors,
@@ -543,6 +543,7 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
 
     Json(json!({
         "version": APP_VERSION,
+        "build_name": BUILD_NAME,
         "platform": std::env::consts::OS,
         "local_url": base_local_url(),
         "enabled": state.enabled.load(Ordering::Relaxed),
