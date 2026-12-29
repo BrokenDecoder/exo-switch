@@ -921,12 +921,13 @@
               <button class="btn" onclick="editSelected()">Edit</button>
               <details class="menu"><summary class="btn">More</summary><div class="menu-pop">
                 <button class="btn" id="btnVerifyId" onclick="verifyIdentitySelected()" title="Check which model really answers">Verify model identity</button>
-                <button class="btn" id="btnBalance" onclick="checkBalanceSelected()">Check balance</button>
                 <button class="btn" onclick="setDefaultSelected()">Set as default</button>
                 <button class="btn btn-danger" onclick="deleteSelected()">Remove provider</button>
               </div></details>
             </div>
           </div>
+
+          <div class="left" id="detBalance" hidden></div>
 
           <!-- Seamless inline API key prompt when provider has 0 keys -->
           <div class="key-banner" id="keyBanner">
@@ -1434,6 +1435,10 @@
             <div class="st-row st-tall">
               <div class="st-say"><b><label for="setBlockedModels">Blocked models</label></b><p>One exact name per line. Luna models are always blocked.</p></div>
               <textarea id="setBlockedModels" rows="3" maxlength="25800" spellcheck="false" placeholder="gpt-4o-mini"></textarea>
+            </div>
+            <div class="st-row">
+              <div class="st-say"><b>Show what is left</b><p>Asks your providers for your balance or quota every 15 minutes while the Providers page is open. Relays and signed-in accounts are asked after you pressed Check balance there once.</p></div>
+              <div class="st-do"><button type="button" class="st-switch" role="switch" aria-checked="true" aria-label="Show what is left" onclick="toggleBoolSetting('show_balances')"><span class="switch" id="swBalances"></span></button></div>
             </div>
             <div class="st-row">
               <div class="st-say"><b>Request log</b><p>Every step of the latest requests.</p></div>
@@ -1979,6 +1984,7 @@
 <script src="/_ui/chats.js"></script>
 <script src="/_ui/skill-finder.js"></script>
 <script src="/_ui/thinking.js"></script>
+<script src="/_ui/balance.js"></script>
 <script src="/_ui/app-rail.js"></script>
 <script src="/_ui/wire-map.js"></script>
 <script src="/_ui/wire-board.js"></script>
@@ -2106,7 +2112,7 @@ function switchView(name) {
 // Only the open tab is drawn; the others catch up when they are opened.
 function renderActiveView() {
   const tab = document.body.dataset.tab;
-  if (tab === 'providers') { renderProviderList(); renderInspector(); Rules.load(); }
+  if (tab === 'providers') { renderProviderList(); renderInspector(); Rules.load(); Balance.load(); }
   else if (tab === 'traffic') { renderTraffic(); Relay.layout(); Relay.draw(); Load.refresh(); }
   else if (tab === 'tokens') renderTokens();
   else if (tab === 'apps') { renderSettings(); Context.render(); }
@@ -2225,7 +2231,8 @@ function renderProviderList() {
     const mark = `<span class="pmark" style="--c:${esc(p.accent)}">${esc(p.name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2))}${
       Batch.on ? `<i class="ptick" aria-hidden="true">${icon('check', 10)}</i>` : `<i class="pdot ${b.dot}"></i>`
     }</span>`;
-    const tag = `<span class="tag ${b.cls}">${p.is_codex_active ? 'Codex' : b.state === 'nokey' ? '' : esc(b.label)}</span>`;
+    // A problem matters more than what is left.
+    const tag = (['online', 'degraded', 'idle'].includes(b.state) && Balance.tag(p.id)) || `<span class="tag ${b.cls}">${p.is_codex_active ? 'Codex' : b.state === 'nokey' ? '' : esc(b.label)}</span>`;
     if (Batch.on) {
       const picked = Batch.has(p.id);
       return `<div class="prow${picked ? ' picked' : ''}" role="checkbox" aria-checked="${picked}" tabindex="-1" data-pid="${esc(p.id)}" title="${esc(p.name)}">${mark}<span class="prow-name">${esc(p.name)}</span>${tag}</div>`;
@@ -2335,7 +2342,7 @@ function renderInspector(inPlaceModels = false) {
   } else {
     pb.style.display = 'none';
   }
-  document.getElementById('btnBalance').disabled = !p.key_count || p.session_only;
+  Balance.paint(p);
   document.getElementById('btnVerifyId').disabled = !p.key_count || p.session_only;
   document.getElementById('btnScanSelected').disabled = !!p.session_only;
   document.getElementById('detUrl').textContent = p.base_url;
@@ -2812,21 +2819,6 @@ function hideToolResult() {
   if (box) { box.classList.remove('show'); box.innerHTML = ''; }
 }
 
-async function checkBalanceSelected() {
-  if (!selectedPid) return;
-  showToolResult('<span>Checking provider balance / quota...</span>', 'var(--blue)');
-  try {
-    const r = await fetch('/_api/balance/' + encodeURIComponent(selectedPid), { method: 'POST' });
-    const d = await r.json();
-    const col = d.ok ? 'var(--green)' : 'var(--amber)';
-    showToolResult(
-      `<span><strong style="color:${col}">Balance: ${esc(d.display || '-')}</strong> · ${esc(d.detail || '')}</span>`
-      + `<button class="btn btn-ghost btn-sm" onclick="hideToolResult()">Dismiss</button>`,
-      col
-    );
-  } catch { showToolResult('<span>Balance check failed.</span>', 'var(--red)'); }
-}
-
 async function verifyIdentitySelected() {
   if (!selectedPid) return;
   const p = S.providers.find(x => x.id === selectedPid);
@@ -2941,12 +2933,12 @@ async function saveSetting(change) {
 }
 
 async function toggleBoolSetting(key) {
-  const cur = key === 'session_compact_fallback' ? S.settings[key] !== false : !!S.settings[key];
+  const cur = ['session_compact_fallback', 'show_balances'].includes(key) ? S.settings[key] !== false : !!S.settings[key];
   const next = !cur;
   S.settings[key] = next;
   renderSettings();
   if (!await saveSetting({ [key]: next })) return;
-  const names = { auto_failover: 'Automatic backups', strict_model_failover: 'Same model only', privacy_filter_enabled: 'Hiding private details', decacher_enabled: 'Always asking fresh', external_cache_enabled: 'Saved answers', model_upgrader_enabled: 'Model upgrades', session_compact_fallback: 'Summaries by the provider' };
+  const names = { auto_failover: 'Automatic backups', strict_model_failover: 'Same model only', privacy_filter_enabled: 'Hiding private details', decacher_enabled: 'Always asking fresh', external_cache_enabled: 'Saved answers', model_upgrader_enabled: 'Model upgrades', session_compact_fallback: 'Summaries by the provider', show_balances: 'Showing balances' };
   toast(names[key] ? `${names[key]}: ${next ? 'on' : 'off'}` : 'Setting saved');
 }
 

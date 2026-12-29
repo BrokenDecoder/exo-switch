@@ -15,6 +15,7 @@ const state = {version:'test', enabled:true, onboarding_seen:false, default_prov
     key_count:1, protocol:'gemini', stealth_mode:true, probe:{models:['local-model'], model_results:{}}}],
   settings:{hide_mascot:false, failover_queue:[], blocked_models:[], auto_check:{}, dubias:{enabled:false,hours:24,on_switch:true,watch:[]}},
   activity:[], model_usage:[], breakers:[], total_requests:0, total_input_tokens:0, total_output_tokens:0};
+let balanceReads = 0, balances = {mock:{ok:true, status:'ok', display:'$12.40', detail:'', low:false, checked_at:1800000000, plan:null, amounts:[{left:12.4, total:20, currency:'USD'}], windows:[]}};
 let refuse = '', skillCalls = 2, hold = null, brokenSkills = false, skillTime = 0, refuseSettings = '';
 const extra = {id:'other', name:'<b>Second</b>', base_url:'https://api.openai.com/v1', route:'/p/other/v1', key_count:1, protocol:'openai', probe:{models:['local-model','x"<i>'], model_results:{}}};
 const posts = [], images = [], problems = [];
@@ -25,6 +26,8 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/_api/')) {
       if (p === '/_api/events') { res.writeHead(200, {'Content-Type':'text/event-stream'}); res.write(': fixture\n\n'); return; }
       if (p === '/_api/state') return json(state);
+      if (p === '/_api/balances') { balanceReads++; return json({ok:true, checking:false, items:balances}); }
+      if (p === '/_api/balance/mock') return json({ok:true, status:'ok', display:'4% left', detail:'', low:true, checked_at:1800000000, plan:'<i>Pro</i>', amounts:[], windows:[{name:'5 hours', left:4, resets_at:Math.floor(Date.now()/1000)+5400}, {name:'<b>Week</b>', left:60, resets_at:null}]});
       if (p === '/_api/app-settings') return json({apps:[{id:'opencode', name:'OpenCode', connected:true, steps:2, last:null, problem:null, models:['exo/mock@low/local-model']}]});
       if (p === '/_api/dubias') return json({engine:{state:'ready',count:2,models:[],built_at:'2026-12-01'}, run:null, ask:null, queue:[], history:[], in_use:null});
       if (p === '/_api/notices') return json({notices:[]});
@@ -169,7 +172,7 @@ try {
   assert.equal(await evaluate("mascotHidden() && !byId('guideBg').open && Look.state.radius === 7"),true);
   assert.equal(images.length,0);
   // Wiring: a model is given to an app with a thinking level, and only Save sends it.
-  await until("AppSettings.apps.length && document.querySelectorAll('.app-row').length === 19");
+  await until("AppSettings.apps.length && document.querySelectorAll('.app-row').length === 20");
   await until("document.querySelectorAll('#boardWires .wire.lit').length === 3");
   await until("document.querySelector('.brief[data-rules=opencode] .ecc')");
   await evaluate("document.querySelector('.app-row[data-app=opencode]').click()");
@@ -280,10 +283,12 @@ try {
   await evaluate("switchView('dubias')");
   await until("document.querySelectorAll('#dbPace [aria-pressed=true]').length === 2 && document.querySelector('#dbSides li')");
   const last = (p) => posts.filter(x => x.p === p).at(-1).data;
+  // A click returns before its request gets here.
+  const sent = async (p, n) => { for (let i = 0; i < 100 && posts.filter(x => x.p === p).length < n; i++) await new Promise(r => setTimeout(r, 50)); return last(p); };
   await evaluate("document.querySelector('#dbModels button').click();byId('dbRun').click()");
-  assert.deepEqual(last('/_api/dubias/run'), {targets:[{pid:'mock',model:'local-model'}],prompts:3,one_by_one:false});
+  assert.deepEqual(await sent('/_api/dubias/run', 1), {targets:[{pid:'mock',model:'local-model'}],prompts:3,one_by_one:false});
   await evaluate("document.querySelector('#dbPace [data-turns=\"1\"]').click();document.querySelector('#dbPace [data-n=\"2\"]').click();byId('dbRun').click()");
-  assert.deepEqual(last('/_api/dubias/run'), {targets:[{pid:'mock',model:'local-model'}],prompts:2,one_by_one:true});
+  assert.deepEqual(await sent('/_api/dubias/run', 2), {targets:[{pid:'mock',model:'local-model'}],prompts:2,one_by_one:true});
   await evaluate("document.querySelector('#dbPace [data-n=\"1\"]').click()");
   assert.match(await evaluate("byId('dbCost').textContent+byId('dbPaceNote').textContent"),/^Sends 1 short prompt, about 1,000 tokens.*no percentage/);
   assert.equal(await evaluate("Pace.of('other').prompts"),3);
@@ -419,6 +424,25 @@ try {
   await evaluate("byId('modelAgentsText').value='test note';saveModelAgents(false)");
   assert.deepEqual(posts.find(x => x.p.endsWith('/agents-md')).data, {model:'local-model',text:'test note'});
   assert.deepEqual(problems,[]);
+  // What is left at a provider: in the list, on its page, and after pressing the button.
+  await evaluate("switchView('providers');selectedPid='mock';Balance.load(true)");
+  await until("document.querySelector('.prow[data-pid=mock] .bal')?.textContent === '$12.40' && byId('detBalance').textContent.includes('of $20.00')");
+  const reads = balanceReads;
+  await evaluate("for (let i = 0; i < 20; i++) renderActiveView()");
+  assert.equal(balanceReads, reads, 'drawing the page again must not ask again');
+  await evaluate("byId('btnBalance').click()");
+  await until("document.querySelector('.prow[data-pid=mock] .bal.low')?.textContent === '4% left'");
+  const left = await evaluate("({text:byId('detBalance').innerText, parts:document.querySelectorAll('.left-part').length, low:document.querySelectorAll('.left-part.low').length, tags:document.querySelectorAll('#detBalance i:not(.left-bar i), #detBalance b b').length})");
+  assert.ok(/Starts again in 1 h (29|30) min/.test(left.text) && left.text.includes('<b>Week</b>') && left.text.includes('No reset time given') && left.text.includes('Plan: <i>Pro</i>'), left.text);
+  assert.deepEqual([left.parts, left.low, left.tags], [2, 1, 0]);
+  const errorWins = await evaluate(`(() => { const p = S.providers.find(x => x.id === 'mock'), was = p.probe; p.probe = {...was, state:'auth', detail:'Auth 401', model_results:{}, models:[]};
+    renderProviderList(); const hidden = !document.querySelector('.prow[data-pid=mock] .bal'), state = getEffectiveBadge(p).state; p.probe = was; renderProviderList(); return [hidden, state, !!document.querySelector('.prow[data-pid=mock] .bal')]; })()`);
+  assert.deepEqual([errorWins[0], errorWins[2]], [true, true], 'a problem shows instead of the balance: ' + errorWins);
+  balances = {mock:{ok:false, status:'not_shared', display:'', detail:"This provider doesn't share what is left.", low:false, checked_at:1, plan:null, amounts:[], windows:[]}};
+  await evaluate("Balance.load(true)");
+  await until("!document.querySelector('.prow .bal') && byId('detBalance').textContent.includes(\"doesn't share\")");
+  await evaluate("toggleBoolSetting('show_balances')");
+  await until("S.settings.show_balances === false");
   console.log('PASS: neutral first paint, opt-in CC migration and session import, no refresh tokens, persisted preferences, protocol and UA editing, decacher/cache settings, provider presets and plugin action.');
 } finally {
   // Asked to close, the browser lets go of its files. Killed, it can hold on to them for a while.

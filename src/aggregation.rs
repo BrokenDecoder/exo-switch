@@ -119,6 +119,18 @@ pub fn claude_model_list(cfg: &ProxyConfig, ids: &[String]) -> Value {
     json!({"data":data,"has_more":false})
 }
 
+/// One app's own models, for an app that asks Exo for them.
+pub fn app_model_list(cfg: &ProxyConfig, ids: &[String]) -> Value {
+    let data: Vec<_> = ids
+        .iter()
+        .filter_map(|id| {
+            let (pid, _) = parse(id).filter(|(pid, model)| usable(cfg, pid, model))?;
+            Some(json!({"object":"model","id":id,"name":label(id),"owned_by":cfg.providers[pid].name,"created":0}))
+        })
+        .collect();
+    json!({"object":"list","data":data})
+}
+
 pub fn resolve<'a>(cfg: &ProxyConfig, id: &'a str) -> Option<(&'a str, &'a str)> {
     let (pid, model) = parse(id)?;
     let listed = cfg.aggregated_models.iter().any(|s| same_model(s, id)) || crate::app_settings::is_listed(id);

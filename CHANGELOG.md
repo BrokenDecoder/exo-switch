@@ -3,6 +3,16 @@
 ## Unreleased
 
 - Connect an app to models from several providers at once, undo changes to its settings step by step, or remove Exo from it.
+- Connect **b3 code**, T3 Code's server written in Blood, like any other app: pick its models from any provider, and see its requests on the Routing page. It needs a b3 code build that has the Exo Switch provider.
+- See what is left at each provider in the list and on its page: money, or the 5 hour, weekly and monthly quota of a plan and when it starts again. Exo warns when little is left, and says why when a provider doesn't share it. Works with DeepSeek, OpenRouter, Kimi, GLM, MiniMax, SiliconFlow, StepFun, Novita, MiMo, OpenCode Go, Ollama Cloud, common relays, and signed-in ChatGPT and Claude accounts.
+- Fix ZCode not showing the models Exo gave it, also when its data folder was moved. Save the models for ZCode again under Apps to repair its settings.
+- Fix Gemini CLI asking for a Google sign-in and never using Exo, Hermes on Windows not finding Exo's settings, and Grok Build failing with Claude and Chat Completions providers. Save the models for Gemini CLI and Hermes again under Apps to repair their settings.
+- Fix Codex being unable to run commands or edit files with models from Claude, Chat Completions and Gemini providers. Save the models for Codex again under Apps to repair its model list.
+- Fix Claude Code and Gemini CLI getting the same tool call twice when a model from another provider used a tool without writing any text first.
+- Fix chats with Gemini 3 models stopping after the first tool call in Codex, Claude Code and other apps. Exo now gives Gemini the signature of its own calls back.
+- Fix tool calls from Google and some relays being mixed into one, losing their input or getting a doubled name.
+- Let newer Claude models write up to 32,000 tokens when an app such as Codex names no limit; answers were cut at 8,192. Count tokens that a provider only reports at the end of an answer.
+- Update SQLite and zbus with their security fixes (#15).
 - Pick how hard each model thinks when giving it to an app. Exo writes the level into every request, and tries a lower one if a provider refuses it.
 - Offer low, medium and high thinking in OpenCode, and keep your own model settings and adapter there when the same provider is connected again (#14).
 - Keep the thinking level when a Responses request goes to a Chat Completions provider (#14).

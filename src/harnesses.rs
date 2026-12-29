@@ -27,10 +27,22 @@ pub fn openclaw_config_path() -> PathBuf {
     home_dir().join(".openclaw").join("openclaw.json")
 }
 
+/// Hermes keeps its files in the local app data folder on Windows.
+pub fn hermes_home() -> PathBuf {
+    let default = || {
+        if cfg!(windows) {
+            env_dir("LOCALAPPDATA")
+                .unwrap_or_else(|| home_dir().join("AppData").join("Local"))
+                .join("hermes")
+        } else {
+            home_dir().join(".hermes")
+        }
+    };
+    env_dir("HERMES_HOME").unwrap_or_else(default)
+}
+
 pub fn hermes_config_path() -> PathBuf {
-    env_dir("HERMES_HOME")
-        .unwrap_or_else(|| home_dir().join(".hermes"))
-        .join("config.yaml")
+    hermes_home().join("config.yaml")
 }
 
 pub fn pi_agent_dir() -> PathBuf {
@@ -88,11 +100,16 @@ pub fn codebuddy_dir() -> PathBuf {
     home_dir().join(".codebuddy")
 }
 
+/// ZCode can keep its data somewhere else. Its first settings file, which never moves,
+/// says where; the provider file left behind in the old place is not read any more.
 pub fn zcode_provider_config_path() -> PathBuf {
-    home_dir()
-        .join(".zcode")
-        .join("v2")
-        .join("provider_config.json")
+    let settings = |base: PathBuf| base.join(".zcode").join("v2");
+    let moved = read_json_obj(&settings(home_dir()).join("setting.json"))
+        .get("dataBaseDir")
+        .and_then(Value::as_str)
+        .map(|dir| PathBuf::from(dir.trim()))
+        .filter(|dir| dir.is_absolute());
+    settings(moved.unwrap_or_else(home_dir)).join("provider_config.json")
 }
 
 pub fn qoder_dirs() -> Vec<PathBuf> {
@@ -105,7 +122,7 @@ pub fn qoder_dirs() -> Vec<PathBuf> {
 }
 
 // ---------------------------------------------------------------------------
-// Live route detection + traffic classification for all 13 harnesses
+// Live route detection + traffic classification for these harnesses
 // ---------------------------------------------------------------------------
 
 fn route_in_text(text: &str) -> Option<String> {
@@ -153,6 +170,7 @@ pub fn extra_harness_routes() -> Vec<(&'static str, &'static str, Option<String>
                 .iter()
                 .find_map(|d| file_route(&d.join("settings.json"))),
         ),
+        ("b3code", "b3 code", crate::b3code::settings_paths().iter().find_map(|p| file_route(p))),
     ]
 }
 
@@ -203,7 +221,7 @@ fn read_json_obj(path: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn write_json_obj(path: &Path, obj: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn write_json_obj(path: &Path, obj: &Map<String, Value>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("create dir {} failed: {}", parent.display(), e))?;
@@ -214,7 +232,7 @@ fn write_json_obj(path: &Path, obj: &Map<String, Value>) -> Result<(), String> {
         .map_err(|e| format!("write {} failed: {}", path.display(), e))
 }
 
-fn ensure_obj<'a>(parent: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+pub(crate) fn ensure_obj<'a>(parent: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
     let slot = parent
         .entry(key.to_string())
         .or_insert_with(|| Value::Object(Map::new()));
@@ -467,6 +485,10 @@ pub fn wire_extra_harness(
         "qoder" => {
             wire_qoder(&display_name, &local_url, &primary_model, &models_list)?;
             "Qoder"
+        }
+        "b3code" => {
+            crate::b3code::wire(&pid)?;
+            "b3 code"
         }
         _ => return Err(format!("Unsupported harness '{}'.", kind)),
     };
@@ -990,14 +1012,16 @@ fn wire_zcode(display_name: &str, local_url: &str, models: &[String]) -> Result<
         .unwrap_or_default();
 
     let model_ids: Vec<Value> = models.iter().map(|m| json!(m)).collect();
+    // ZCode checks the whole file at once: one unknown name or field here and it
+    // drops every provider in it, the user's own too.
     let exo_rule = json!({
         "providerId": "exoproxy",
         "providerName": format!("{} (Exo)", display_name),
         "enabled": true,
         "config": {
             "group": "standard-personal",
-            "access": { "apiKey": "exo-local-key" },
-            "api": { "type": "openai", "baseUrl": local_url },
+            "access": { "type": "api-key", "apiKey": "exo-local-key" },
+            "api": { "type": "openai-chat-completions", "baseUrl": local_url },
             "personalModelIds": model_ids.clone(),
             "modelOrder": model_ids
         }

@@ -2,6 +2,7 @@ use crate::anti_luna::{
     blocked, blocked_protocol_model, extract_model_from_value, luna_block_response, scan_sse_lines,
     strip_blocked_models,
 };
+use crate::codex_tools::CallShapes;
 use crate::config::{
     normalize_base_url, resolve_active_provider, resolve_provider_display_name, trace_line,
     ProviderEntry, ProxyConfig,
@@ -430,7 +431,8 @@ pub struct AppState {
     /// Copy-on-write Arc<ProxyConfig> for O(1) zero-allocation hot-path reads.
     pub cfg: RwLock<Arc<ProxyConfig>>,
     pub client: reqwest::Client,
-    session_client: reqwest::Client,
+    pub(crate) session_client: reqwest::Client,
+    pub(crate) balances: crate::balance::Store,
     pub circuit_breaker: CircuitBreaker,
     pub slots: Mutex<HashMap<String, Vec<Arc<KeySlot>>>>,
     pub pacers: Mutex<HashMap<String, Arc<tokio::sync::Mutex<f64>>>>,
@@ -520,6 +522,7 @@ impl AppState {
             cfg: RwLock::new(Arc::new(cfg)),
             client,
             session_client,
+            balances: Default::default(),
             circuit_breaker: CircuitBreaker::default(),
             slots: Mutex::new(HashMap::new()),
             pacers: Mutex::new(HashMap::new()),
@@ -3504,6 +3507,7 @@ async fn forward_routed(
                         let mut stream = upstream_resp.bytes_stream();
 
                         if bridge_mode == BridgeMode::Anthropic {
+                            let mut shapes = CallShapes::of(&base_body);
                             // Streaming translation: Anthropic /v1/messages SSE -> Responses API SSE
                             let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(32);
                             let state_bg = state.clone();
@@ -3626,13 +3630,16 @@ async fn forward_routed(
                                     axum::http::header::CACHE_CONTROL,
                                     HeaderValue::from_static("no-cache"),
                                 )
-                                .body(Body::from_stream(ReceiverStream::new(rx)))
+                                .body(Body::from_stream(ReceiverStream::new(rx).map(move |part| {
+                                    part.map(|events| shapes.restore_events(events))
+                                })))
                                 .unwrap_or_else(|_| {
                                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                                 });
                         }
 
                         if bridge_mode == BridgeMode::Chat {
+                            let mut shapes = CallShapes::of(&base_body);
                             // Streaming translation: Chat Completions SSE -> Responses API SSE
                             let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(32);
                             let state_bg = state.clone();
@@ -3743,13 +3750,16 @@ async fn forward_routed(
                                     axum::http::header::CACHE_CONTROL,
                                     HeaderValue::from_static("no-cache"),
                                 )
-                                .body(Body::from_stream(ReceiverStream::new(rx)))
+                                .body(Body::from_stream(ReceiverStream::new(rx).map(move |part| {
+                                    part.map(|events| shapes.restore_events(events))
+                                })))
                                 .unwrap_or_else(|_| {
                                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                                 });
                         }
 
                         if bridge_mode == BridgeMode::Gemini {
+                            let mut shapes = CallShapes::of(&base_body);
                             let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(32);
                             let state_bg = state.clone();
                             let sent_m_bg = sent_model.clone();
@@ -3853,7 +3863,9 @@ async fn forward_routed(
                                     axum::http::header::CACHE_CONTROL,
                                     HeaderValue::from_static("no-cache"),
                                 )
-                                .body(Body::from_stream(ReceiverStream::new(rx)))
+                                .body(Body::from_stream(ReceiverStream::new(rx).map(move |part| {
+                                    part.map(|events| shapes.restore_events(events))
+                                })))
                                 .unwrap_or_else(|_| {
                                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                                 });
@@ -4549,20 +4561,23 @@ async fn forward_routed(
                             }
                             match bridge_mode {
                                 BridgeMode::Chat => {
-                                    let wrapped = chat_json_to_responses_json(&val, &sent_model);
+                                    let mut wrapped = chat_json_to_responses_json(&val, &sent_model);
+                                    CallShapes::of(&base_body).restore_answer(&mut wrapped);
                                     if let Ok(vec) = serde_json::to_vec(&wrapped) {
                                         final_bytes = Bytes::from(vec);
                                     }
                                 }
                                 BridgeMode::Anthropic => {
-                                    let wrapped =
+                                    let mut wrapped =
                                         anthropic_json_to_responses_json(&val, &sent_model);
+                                    CallShapes::of(&base_body).restore_answer(&mut wrapped);
                                     if let Ok(vec) = serde_json::to_vec(&wrapped) {
                                         final_bytes = Bytes::from(vec);
                                     }
                                 }
                                 BridgeMode::Gemini => {
-                                    let wrapped = gemini::answer_to_responses(&val, &sent_model);
+                                    let mut wrapped = gemini::answer_to_responses(&val, &sent_model);
+                                    CallShapes::of(&base_body).restore_answer(&mut wrapped);
                                     if let Ok(vec) = serde_json::to_vec(&wrapped) {
                                         final_bytes = Bytes::from(vec);
                                     }

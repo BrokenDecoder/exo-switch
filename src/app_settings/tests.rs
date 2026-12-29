@@ -68,6 +68,7 @@ pub(crate) fn fresh_profile() -> PathBuf {
     std::env::set_var("EXO_TEST_PROFILE", &home);
     std::env::set_var("CODEX_HOME", home.join(".codex"));
     std::env::set_var("LOCALAPPDATA", home.join("local"));
+    std::env::remove_var("T3CODE_HOME");
     for name in ["OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL", "EXO_PROXY_KEY"] {
         delete_user_env_var(name);
     }
@@ -516,6 +517,96 @@ async fn drive_the_dashboard_api() {
     assert!(!ok && message.contains("Nothing was changed"), "{message}");
 }
 
+/// b3 code can have several data folders. Each keeps what the user set for its provider.
+#[test]
+fn b3_code_connects_in_every_data_folder() {
+    isolated("tests::b3_code_connects_in_every_data_folder", || {
+        let home = fresh_profile();
+        for dir in [".t3", "local/b3-code-dev", "local/b3-code-empty", "local/other"] {
+            let has_data = dir != "local/b3-code-empty";
+            fs::create_dir_all(home.join(dir).join(if has_data { "userdata" } else { "logs" })).unwrap();
+        }
+        let main = home.join(".t3/userdata/settings.json");
+        let second = home.join("local/b3-code-dev/userdata/settings.json");
+        let mine = json!({ "idleCompaction": "off", "providerInstances": {
+            "codex": { "driver": "codex", "enabled": true },
+            "exo": { "driver": "exo", "displayName": "Mine", "enabled": false,
+                "config": { "baseUrl": "https://far.example/v1", "apiKey": "synthetic", "customModels": ["a"] } } } });
+        fs::write(&main, mine.to_string()).unwrap();
+        connect("b3code", "one", "gpt-5").unwrap();
+
+        let read = |path: &Path| serde_json::from_str::<serde_json::Value>(&fs::read_to_string(path).unwrap()).unwrap();
+        let address = format!("{}/p/one/b3code/v1", config::base_local_url());
+        let saved = read(&main);
+        assert_eq!(saved["idleCompaction"], "off");
+        assert_eq!(saved["providerInstances"]["codex"], mine["providerInstances"]["codex"]);
+        assert_eq!(saved["providerInstances"]["exo"], json!({ "driver": "exo", "displayName": "Mine", "enabled": true,
+            "config": { "baseUrl": address, "customModels": ["a"] } }));
+        assert_eq!(read(&second)["providerInstances"]["exo"]["config"]["baseUrl"], address.as_str());
+        assert!(!home.join("local/b3-code-empty/userdata").exists() && !home.join("local/other/userdata/settings.json").exists());
+        let route = || crate::harnesses::extra_harness_routes().into_iter().find(|r| r.0 == "b3code").unwrap().2;
+        assert_eq!(route().as_deref(), Some("one"));
+
+        // Without its history Exo still finds its own entry, and only that one.
+        fs::remove_dir_all(history_dir("b3code")).unwrap();
+        remove_exo("b3code").unwrap();
+        assert_eq!(read(&main), json!({ "idleCompaction": "off", "providerInstances": { "codex": { "driver": "codex", "enabled": true } } }));
+        assert_eq!((read(&second), route()), (json!({}), None));
+
+        let odd = "{ \"providerInstances\": [1] }";
+        fs::write(&main, odd).unwrap();
+        assert!(connect("b3code", "one", "gpt-5").unwrap_err().contains("isn't an object"));
+        assert_eq!(fs::read_to_string(&main).unwrap(), odd);
+    });
+}
+
+/// ZCode refuses its whole file when one entry has a name it doesn't know.
+#[test]
+fn zcode_gets_an_entry_it_accepts_and_an_old_one_is_repaired() {
+    isolated("tests::zcode_gets_an_entry_it_accepts_and_an_old_one_is_repaired", || {
+        fresh_profile();
+        let path = crate::harnesses::zcode_provider_config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mine = json!({ "providerId": "Mine", "enabled": true, "config": { "group": "standard-personal",
+            "access": { "type": "api-key", "apiKey": "synthetic" }, "api": { "type": "anthropic-messages", "baseUrl": "https://mine.example/v1" } } });
+        // What Exo 2.0.4 and older wrote.
+        let old = json!({ "providerId": "exoproxy", "providerName": "Old (Exo)", "enabled": true, "config": { "group": "standard-personal",
+            "access": { "apiKey": "exo-local-key" }, "api": { "type": "openai", "baseUrl": "http://127.0.0.1:1/p/x/v1" } } });
+        let rules = json!({ "providerModelRules": [{ "providerId": "Mine", "modelId": "a", "config": { "enabled": true } }], "manualProviderModelRules": [] });
+        let file = json!({ "schemaVersion": 1, "config": { "providerConfigRules": { "providerRules": [mine, old] }, "modelConfigRules": rules } });
+        fs::write(&path, file.to_string()).unwrap();
+
+        let models = ids(&["exo/one/deepseek-v4", "exo/two/org/model:free"]);
+        set("zcode", &mut test_config(), &models, false).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let providers = saved["config"]["providerConfigRules"]["providerRules"].as_array().unwrap();
+        assert_eq!((providers.len(), &providers[0], &saved["config"]["modelConfigRules"]), (2, &mine, &rules));
+        let address = format!("{}/p/one/v1", config::base_local_url());
+        assert_eq!(providers[1]["config"], json!({ "group": "standard-personal",
+            "access": { "type": "api-key", "apiKey": "exo-local-key" },
+            "api": { "type": "openai-chat-completions", "baseUrl": address },
+            "personalModelIds": models, "modelOrder": models }));
+        let known = ["providerId", "templateId", "providerName", "enabled", "config"];
+        assert!(providers[1].as_object().unwrap().keys().all(|k| known.contains(&k.as_str())));
+
+        // After ZCode's data moved, only the file in the new folder counts.
+        let before = fs::read(&path).unwrap();
+        let setting = path.with_file_name("setting.json");
+        let data = config::home_dir().join("elsewhere");
+        fs::write(&setting, json!({ "dataBaseDir": data }).to_string()).unwrap();
+        let moved = crate::harnesses::zcode_provider_config_path();
+        assert_eq!(moved, data.join(".zcode/v2/provider_config.json"));
+        assert!(!is_connected("zcode"));
+        set("zcode", &mut test_config(), &models, false).unwrap();
+        assert!(fs::read_to_string(&moved).unwrap().contains("openai-chat-completions") && is_connected("zcode"));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        for odd in ["{}", "{\"dataBaseDir\": 5}", "{\"dataBaseDir\": \" \"}", "broken"] {
+            fs::write(&setting, odd).unwrap();
+            assert_eq!(crate::harnesses::zcode_provider_config_path(), path, "{odd}");
+        }
+    });
+}
+
 /// OpenCode Desktop reads `providers`, the older command line reads `provider`.
 #[test]
 fn both_opencode_layouts_connect_and_go_back() {
@@ -629,8 +720,8 @@ fn all_text(app: &str) -> String {
 }
 
 /// Apps whose settings hold one model, not a list. Codex's list is a separate
-/// catalog that only an installed Codex can produce.
-const ONE_MODEL: &[&str] = &["gemini", "cli", "codex"];
+/// catalog that only an installed Codex can produce, and b3 code asks Exo for its own.
+const ONE_MODEL: &[&str] = &["gemini", "cli", "codex", "b3code"];
 
 #[test]
 fn every_app_can_mix_providers_change_them_and_go_back() {
@@ -650,7 +741,8 @@ fn every_app_can_mix_providers_change_them_and_go_back() {
                 let text = all_text(app);
                 text.contains(id) || text.contains(&id.replacen("exo/", "exo-claude/", 1))
             };
-            assert!(shown("exo/one/gpt-5"), "{app}: the default is missing");
+            let asks_exo = *app == "b3code";
+            assert!(asks_exo || shown("exo/one/gpt-5"), "{app}: the default is missing");
             if !ONE_MODEL.contains(app) {
                 assert!(mixed.iter().all(|id| shown(id)), "{app}:\n{}", all_text(app));
             }
@@ -659,7 +751,7 @@ fn every_app_can_mix_providers_change_them_and_go_back() {
             set(app, &mut test_config(), &fewer, false).unwrap();
             assert_eq!(app_models(app), fewer, "{app}");
             assert!(!shown("exo/two/"), "{app} still offers the removed provider");
-            assert!(shown("exo/three/gpt-5"), "{app}: the new default is missing");
+            assert!(asks_exo || shown("exo/three/gpt-5"), "{app}: the new default is missing");
             assert!(!is_listed("exo/two/org/model:free"));
 
             undo_last(app).unwrap();
@@ -717,5 +809,32 @@ fn a_list_that_cannot_work_is_refused_and_changes_nothing() {
             assert!(app_models(app).is_empty() && history(app).unwrap().is_empty());
         }
         assert!(set("nope", &mut test_config(), &ids(&["exo/one/m"]), false).is_err());
+    });
+}
+
+/// Checked against the real programs: the names and folders they read.
+#[test]
+fn gemini_and_hermes_get_settings_where_the_real_apps_read_them() {
+    isolated("tests::gemini_and_hermes_get_settings_where_the_real_apps_read_them", || {
+        let home = fresh_profile();
+        let env = config::gemini_env_path();
+        fs::create_dir_all(env.parent().unwrap()).unwrap();
+        // What an older Exo left behind, next to the user's own lines.
+        fs::write(&env, "MINE=1\nOPENAI_BASE_URL=http://127.0.0.1:1/p/one/v1\nOPENAI_API_KEY=exo-local-key\nOPENAI_MODEL=exo/one/old\nGEMINI_API_KEY=own\n").unwrap();
+        let settings = config::gemini_settings_path();
+        fs::write(&settings, r#"{"theme":"x","security":{"auth":{"selectedType":"oauth-personal"}}}"#).unwrap();
+        set("gemini", &mut test_config(), &ids(&["exo/one/gpt-5", "exo/two/org/model:free"]), false).unwrap();
+        let text = fs::read_to_string(&env).unwrap();
+        assert!(text.contains("MINE=1\n") && !text.contains("OPENAI_") && !text.contains("=own"), "{text}");
+        assert!(text.contains("/p/one\nGEMINI_API_KEY=exo-local-key\nGEMINI_MODEL=exo/one/gpt-5\n"), "{text}");
+        let now: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!((now["theme"].as_str(), now["security"]["auth"]["selectedType"].as_str()), (Some("x"), Some("gemini-api-key")));
+        remove_exo("gemini").unwrap();
+        assert!(fs::read_to_string(&env).unwrap().contains("GEMINI_API_KEY=own"));
+        assert!(fs::read_to_string(&settings).unwrap().contains("oauth-personal"));
+
+        set("hermes", &mut test_config(), &ids(&["exo/one/gpt-5"]), false).unwrap();
+        let folder = if cfg!(windows) { home.join("local").join("hermes") } else { home.join(".hermes") };
+        assert!(folder.join("config.yaml").exists());
     });
 }

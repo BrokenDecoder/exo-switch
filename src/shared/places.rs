@@ -23,6 +23,7 @@ const SKILL_FOLDERS: &[(&str, &str)] = &[
     ("Qwen Code", ".qwen/skills"),
     ("OpenClaw", ".openclaw/skills"),
     ("Hermes", ".hermes/skills"),
+    ("Hermes", "AppData/Local/hermes/skills"),
     ("Factory", ".factory/skills"),
     ("Trae", ".trae/skills"),
     ("Kiro", ".kiro/skills"),

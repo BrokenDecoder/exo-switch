@@ -54,7 +54,7 @@ const SettingsPage = {
 
   // Everything here that shows a state and is not a field.
   paint(st) {
-    const on = { swAutoFailover: st.auto_failover, swStrictModel: st.strict_model_failover, swSfCompact: st.session_compact_fallback !== false, swPrivacy: st.privacy_filter_enabled, swDecacher: st.decacher_enabled, swExternalCache: st.external_cache_enabled, swAutoStart: S.auto_start };
+    const on = { swAutoFailover: st.auto_failover, swBalances: st.show_balances !== false, swStrictModel: st.strict_model_failover, swSfCompact: st.session_compact_fallback !== false, swPrivacy: st.privacy_filter_enabled, swDecacher: st.decacher_enabled, swExternalCache: st.external_cache_enabled, swAutoStart: S.auto_start };
     Object.entries(on).forEach(([id, value]) => this.flip(id, !!value));
     const now = [st.session_filter_mode || 'auto', st.turn_limit_max ?? 0, st.turn_limit_keep_recent ?? 0, st.session_rotate_after ?? 0].join();
     byId('sfPresets').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === now)));

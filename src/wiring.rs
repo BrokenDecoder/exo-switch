@@ -143,7 +143,8 @@ pub fn filter_harness_models(
     out
 }
 
-fn try_codex_bundled_template(exe: &str) -> Option<Value> {
+/// The models a Codex program knows by itself.
+fn codex_bundled_models(exe: &str) -> Option<Vec<Value>> {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["debug", "models", "--bundled"]);
     #[cfg(windows)]
@@ -157,15 +158,34 @@ fn try_codex_bundled_template(exe: &str) -> Option<Value> {
         return None;
     }
     let val: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let arr = val.get("models").and_then(|v| v.as_array())?;
-    arr.iter()
-        .find(|m| {
-            m.is_object()
-                && m.get("visibility").and_then(|v| v.as_str()) == Some("list")
-                && m.get("supported_in_api").and_then(|v| v.as_bool()) == Some(true)
-        })
-        .or_else(|| arr.iter().find(|m| m.is_object()))
-        .cloned()
+    let models: Vec<Value> = val["models"].as_array()?.iter().filter(|m| m.is_object()).cloned().collect();
+    (!models.is_empty()).then_some(models)
+}
+
+/// What Codex should know about a model. Codex talks to its newest models in a
+/// way no other model understands, so only the same model gets that description.
+fn codex_template(known: &[Value], slug: &str) -> Value {
+    let name = slug.rsplit('/').next().unwrap_or(slug);
+    if let Some(own) = known.iter().find(|m| m["slug"] == name) {
+        return own.clone();
+    }
+    let is_plain = |m: &&Value| m["use_responses_lite"] != true && m["tool_mode"].is_null();
+    let is_offered = |m: &&Value| m["visibility"] == "list" && m["supported_in_api"] == true;
+    let found = known
+        .iter()
+        .find(|m| is_offered(m) && is_plain(m))
+        .or_else(|| known.iter().find(is_offered))
+        .or_else(|| known.first());
+    let mut plain = found.cloned().unwrap_or_default();
+    if let Some(about) = plain.as_object_mut() {
+        about.remove("tool_mode");
+        for special in ["use_responses_lite", "supports_search_tool"] {
+            if about.contains_key(special) {
+                about.insert(special.to_string(), json!(false));
+            }
+        }
+    }
+    plain
 }
 
 fn find_windows_codex_msix_cli() -> Option<String> {
@@ -198,11 +218,11 @@ foreach ($p in $pkgs) {
     None
 }
 
-fn load_codex_bundled_template() -> Option<Value> {
+fn load_codex_bundled_models() -> Option<Vec<Value>> {
     // Cache both positive and negative results so missing Codex CLI never blocks
     // Tokio worker threads repeatedly on every `wire_codex` call.
-    static CACHED_TPL: OnceLock<Option<Value>> = OnceLock::new();
-    CACHED_TPL
+    static CACHED: OnceLock<Option<Vec<Value>>> = OnceLock::new();
+    CACHED
         .get_or_init(|| {
             let mut candidates: Vec<String> = vec!["codex".to_string()];
             if let Ok(env_cli) = std::env::var("CODEX_CLI_PATH") {
@@ -243,8 +263,8 @@ fn load_codex_bundled_template() -> Option<Value> {
             }
 
             for exe in candidates {
-                if let Some(tpl) = try_codex_bundled_template(&exe) {
-                    return Some(tpl);
+                if let Some(models) = codex_bundled_models(&exe) {
+                    return Some(models);
                 }
             }
 
@@ -290,8 +310,8 @@ fn write_codex_model_catalog(
     }
 
     let catalog_path = codex_dir.join("exo_model_catalog.json");
-    let Some(tpl) = (!models.is_empty())
-        .then(load_codex_bundled_template)
+    let Some(known) = (!models.is_empty())
+        .then(load_codex_bundled_models)
         .flatten()
     else {
         // Never write a guessed fallback schema; remove any stale catalog file so Codex always boots cleanly.
@@ -304,7 +324,7 @@ fn write_codex_model_catalog(
     let entries: Vec<Value> = models
         .iter()
         .enumerate()
-        .map(|(i, slug)| build_codex_model_entry(&tpl, slug, provider_name, i + 1))
+        .map(|(i, slug)| build_codex_model_entry(&codex_template(&known, slug), slug, provider_name, i + 1))
         .collect();
 
     let body = serde_json::to_string_pretty(&json!({ "models": entries }))
@@ -2099,6 +2119,21 @@ fn wire_claude_desktop_3p(local_url: &str, harness_models: &[String]) -> Result<
     Ok(model_count)
 }
 
+/// Without this choice Gemini CLI asks for a Google sign-in and never reaches Exo.
+fn use_gemini_api_key() -> Result<(), String> {
+    let path = crate::config::gemini_settings_path();
+    let text = if path.exists() {
+        fs::read_to_string(&path).map_err(|e| format!("read {} failed: {e}", path.display()))?
+    } else {
+        String::new()
+    };
+    let mut settings = crate::app_settings::merge::parse_json(&text)
+        .map_err(|e| format!("Exo can't change {}: {e}.", path.display()))?;
+    let auth = crate::harnesses::ensure_obj(crate::harnesses::ensure_obj(&mut settings, "security"), "auth");
+    auth.insert("selectedType".to_string(), json!("gemini-api-key"));
+    crate::harnesses::write_json_obj(&path, &settings)
+}
+
 pub fn wire_gemini_cli(
     cfg: &ProxyConfig,
     target_pid: Option<&str>,
@@ -2116,7 +2151,8 @@ pub fn wire_gemini_cli(
         .first()
         .cloned()
         .or_else(|| resolve_target_model(entry, requested_model));
-    let local_url = format!("{}/p/{}/v1", base_local_url(), pid);
+    // Google's own client adds the version to the address itself.
+    let local_url = format!("{}/p/{}", base_local_url(), pid);
     let path = gemini_env_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create .gemini dir failed: {}", e))?;
@@ -2127,22 +2163,22 @@ pub fn wire_gemini_cli(
         .lines()
         .filter(|l| {
             let t = l.trim();
-            if t.starts_with("OPENAI_BASE_URL=") || t.starts_with("OPENAI_API_KEY=") {
-                return false;
-            }
-            if has_model && (t.starts_with("GEMINI_MODEL=") || t.starts_with("OPENAI_MODEL=")) {
-                return false;
-            }
-            true
+            // Older Exo versions wrote OpenAI's names, which Gemini CLI doesn't read.
+            let old_exo = t.starts_with("OPENAI_")
+                && (crate::app_settings::mentions_exo(t) || t.starts_with("OPENAI_MODEL=exo/"));
+            let replaced = t.starts_with("GOOGLE_GEMINI_BASE_URL=")
+                || t.starts_with("GEMINI_API_KEY=")
+                || (has_model && t.starts_with("GEMINI_MODEL="));
+            !old_exo && !replaced
         })
         .map(|l| l.to_string())
         .collect();
-    lines.push(format!("OPENAI_BASE_URL={}", local_url));
-    lines.push("OPENAI_API_KEY=exo-local-key".to_string());
+    lines.push(format!("GOOGLE_GEMINI_BASE_URL={}", local_url));
+    lines.push("GEMINI_API_KEY=exo-local-key".to_string());
     if let Some(ref m) = target_model {
         lines.push(format!("GEMINI_MODEL={}", m));
-        lines.push(format!("OPENAI_MODEL={}", m));
     }
+    use_gemini_api_key()?;
     crate::config::atomic_write_file(&path, format!("{}\n", lines.join("\n")).as_bytes())
         .map_err(|e| format!("write ~/.gemini/.env failed: {}", e))?;
     trace_line(&format!(
@@ -2399,4 +2435,24 @@ pub fn wire_deepseek_harness(
         "Wired DeepSeek Harness to {}{}{}.",
         display_name, model_note, restart_note
     ))
+}
+
+#[cfg(test)]
+mod codex_template_tests {
+    use super::*;
+
+    #[test]
+    fn only_codex_own_models_get_its_special_tool_format() {
+        let special = json!({"slug":"gpt-new","visibility":"list","supported_in_api":true,"tool_mode":"code_mode_only","use_responses_lite":true,"supports_search_tool":true});
+        let plain = json!({"slug":"gpt-old","visibility":"list","supported_in_api":true,"tool_mode":null,"use_responses_lite":false,"supports_search_tool":true});
+        let known = [special.clone(), plain];
+        assert_eq!(codex_template(&known, "exo/one/gpt-new"), special);
+        for slug in ["exo/two/claude-sonnet-5-6", "deepseek-v4", "exo/one/org/other:free"] {
+            let got = codex_template(&known, slug);
+            assert_eq!((&got["slug"], &got["supports_search_tool"]), (&json!("gpt-old"), &json!(false)));
+        }
+        // A Codex that only knows special models still gives a usable description.
+        let got = codex_template(&known[..1], "deepseek-v4");
+        assert!(got.get("tool_mode").is_none() && got["use_responses_lite"] == false, "{got}");
+    }
 }

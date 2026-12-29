@@ -7,9 +7,12 @@ mod anti_luna;
 mod app_plugins;
 mod app_settings;
 mod auth_import;
+mod b3code;
+mod balance;
 mod cc_compat;
 mod chats;
 mod changelog;
+mod codex_tools;
 mod config;
 mod decache;
 mod dubias;
@@ -56,7 +59,7 @@ use crate::updater::{
     APP_VERSION,
 };
 use crate::features::{
-    check_provider_balance, clear_env_conflicts, scan_env_conflicts, speedtest_provider_mirrors,
+    clear_env_conflicts, scan_env_conflicts, speedtest_provider_mirrors,
     verify_model_identity,
 };
 use crate::probe::{
@@ -105,6 +108,7 @@ const WIRE_RULES_JS: &str = include_str!("../ui/wire-rules.js");
 const APP_RAIL_JS: &str = include_str!("../ui/app-rail.js");
 const APP_ICONS: &str = include_str!("../ui/apps.svg");
 const THINKING_JS: &str = include_str!("../ui/thinking.js");
+const BALANCE_JS: &str = include_str!("../ui/balance.js");
 const FINDER_JS: &str = include_str!("../ui/skill-finder.js");
 const APP_PLUGINS_JS: &str = include_str!("../ui/app-plugins.js");
 const PAGES_CSS: &str = include_str!("../ui/pages.css");
@@ -226,6 +230,9 @@ async fn serve_finder_js() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FINDER_JS)
 }
 
+async fn serve_balance_js() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], BALANCE_JS)
+}
 async fn serve_thinking_js() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/javascript; charset=utf-8")], THINKING_JS)
 }
@@ -571,6 +578,7 @@ async fn api_state(State(state): State<Arc<AppState>>) -> Json<Value> {
             "external_cache_max_entries": cfg_snap.external_cache_max_entries,
             "update_repo": resolved_update_repo(&cfg_snap.update_repo),
             "notify_luna": cfg_snap.notify_luna,
+            "show_balances": cfg_snap.show_balances,
             "blocked_models": cfg_snap.blocked_models,
             "hide_mascot": cfg_snap.hide_mascot,
             "exa_overlay": cfg_snap.exa_overlay,
@@ -668,6 +676,7 @@ struct SettingsReq {
     blocked_models: Option<Vec<String>>,
     hide_mascot: Option<bool>,
     notify_luna: Option<bool>,
+    show_balances: Option<bool>,
     exa_overlay: Option<bool>,
     auto_check: Option<notices::AutoCheck>,
     dubias: Option<dubias::AutoVerify>,
@@ -749,6 +758,7 @@ async fn api_settings(
         }
         if let Some(v) = req.hide_mascot { cfg.hide_mascot = v; }
         if let Some(v) = req.notify_luna { cfg.notify_luna = v; }
+        if let Some(v) = req.show_balances { cfg.show_balances = v; }
         if let Some(v) = req.exa_overlay {
             cfg.exa_overlay = v;
         }
@@ -1324,6 +1334,7 @@ async fn api_delete_provider(
         // corresponding provider is removed rather than retaining secrets in
         // the backend's in-memory rotation pool.
         cfg.sessions.remove(&pid);
+        cfg.balance_providers.remove(&pid);
         cfg.failover_queue.retain(|x| x != &pid);
         if cfg.default_provider == pid {
             cfg.default_provider = cfg.providers.keys().next().cloned().unwrap_or_default();
@@ -1373,22 +1384,6 @@ async fn api_set_default(
 // ---------------------------------------------------------------------------
 // Tier 1 & Tier 2 Feature Endpoints (Balance, Speedtest, Identity, Export/Import, Env, AutoStart)
 // ---------------------------------------------------------------------------
-async fn api_balance(State(state): State<Arc<AppState>>, Path(pid): Path<String>) -> Response {
-    let entry = {
-        let cfg = state.config_snapshot();
-        cfg.providers.get(&pid).cloned()
-    };
-    let Some(entry) = entry else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "ok": false, "display": "Not found", "detail": "Provider not found" })),
-        )
-            .into_response();
-    };
-    let res = check_provider_balance(&state.client, &entry).await;
-    (StatusCode::OK, Json(res)).into_response()
-}
-
 #[derive(Deserialize, Default)]
 struct SpeedtestReq {
     promote: Option<bool>,
@@ -1812,6 +1807,7 @@ fn harness_display_label(kind: &str) -> &str {
         "codebuddy" => "CodeBuddy",
         "zcode" => "ZCode",
         "qoder" => "Qoder",
+        "b3code" => "b3 code",
         _ => kind,
     }
 }
@@ -2546,6 +2542,7 @@ fn app_router(state: Arc<AppState>) -> Router {
         .route("/_ui/app-rail.js", get(serve_app_rail_js))
         .route("/_ui/apps.svg", get(serve_app_icons))
         .route("/_ui/thinking.js", get(serve_thinking_js))
+        .route("/_ui/balance.js", get(serve_balance_js))
         .route("/_ui/app-plugins.js", get(serve_app_plugins_js))
         .route("/_ui/pages.css", get(serve_pages_css))
         .route("/_ui/usage.js", get(serve_usage_js))
@@ -2584,7 +2581,8 @@ fn app_router(state: Arc<AppState>) -> Router {
         .route("/_api/provider/:pid/agents-md", post(api_set_agents_md))
         .route("/_api/default/:pid", post(api_set_default))
         .route("/_api/activate/:pid", post(api_activate_provider))
-        .route("/_api/balance/:pid", post(api_balance))
+        .route("/_api/balance/:pid", post(balance::one))
+        .route("/_api/balances", get(balance::list))
         .route("/_api/speedtest/:pid", post(api_speedtest))
         .route("/_api/verify-identity/:pid", post(api_verify_identity))
         .route("/_api/export", get(api_export))
@@ -2645,6 +2643,7 @@ fn app_router(state: Arc<AppState>) -> Router {
         )
         .route("/p/:provider_id/v1beta/*subpath", any(route_named_provider))
         .route("/p/:provider_id/v1/*subpath", any(route_named_provider))
+        .route("/p/:provider_id/b3code/v1/*subpath", any(b3code::route))
         .route("/v1beta/*subpath", any(route_default_provider))
         .route("/v1/*subpath", any(route_default_provider))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))

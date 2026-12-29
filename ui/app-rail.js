@@ -7,9 +7,9 @@ const AppRail = {
     ['zcode', 'ZCode'], ['codex', 'Codex', 'openai'], ['gemini', 'Gemini CLI', 'gemini', '#6ea2ff'], ['grok', 'Grok Build', 'grok'],
     ['openclaw', 'OpenClaw'], ['hermes', 'Hermes'], ['pi', 'Pi'], ['mcode', 'MiniMax Code', 'minimax', '#f0467a'],
     ['kimi', 'Kimi Code', 'kimi', '#4aa3ff'], ['deepseek', 'DeepSeek Harness', 'deepseek', '#6f8cff'], ['omp', 'Oh My Pi'],
-    ['copilot', 'Copilot CLI'], ['workbuddy', 'WorkBuddy'], ['codebuddy', 'CodeBuddy CLI'], ['qoder', 'Qoder CLI'], ['cli', 'Other command lines', 'terminal'],
+    ['copilot', 'Copilot CLI'], ['workbuddy', 'WorkBuddy'], ['codebuddy', 'CodeBuddy CLI'], ['qoder', 'Qoder CLI'], ['b3code', 'b3 code', 'b3code', '#e5484d'], ['cli', 'Other command lines', 'terminal'],
   ],
-  OURS: ['antigravity', 'opencode', 'openclaw', 'copilot', 'qoder', 'codebuddy', 'workbuddy', 'pi', 'omp', 'hermes', 'zcode'],
+  OURS: ['antigravity', 'opencode', 'openclaw', 'copilot', 'qoder', 'codebuddy', 'workbuddy', 'pi', 'omp', 'hermes', 'zcode', 'b3code'],
 
   name(id) { return this.APPS.find(([app]) => app === id)?.[1]; },
   mark(id, size = 18) {

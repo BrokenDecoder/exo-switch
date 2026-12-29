@@ -97,6 +97,7 @@ fn strip_named_json(app: &str, doc: &mut Map<String, Value>) {
         "codebuddy" if has_text(doc, "model", |m| m.starts_with("custom-local:")) => {
             remove(doc, &["model"]);
         }
+        "b3code" => crate::b3code::strip(doc, is_exo_url),
         "workbuddy" if has_text(doc, "model", |m| m.starts_with("exo:")) => {
             remove(doc, &["model"]);
         }

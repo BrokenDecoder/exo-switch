@@ -64,6 +64,10 @@ function startProvider() {
     await sleep(120 + Math.random() * 400);
     if (id === 'nightly' && Math.random() < 0.3) return json({ error: { message: 'The demo provider is busy.' } }, 503);
     if (id === 'ferry') return json({ error: { message: 'This key was turned off.' } }, 401);
+    // What is left: money that runs out, a plan with two parts, and the rest share nothing.
+    if (id === 'sunrise' && pathname.endsWith('/v1/usage')) return json({ isValid: true, remaining: 18.42, unit: 'USD', planName: 'Pay as you go', quota: { limit: 50, used: 31.58 } });
+    if (id === 'harbor' && pathname.endsWith('/v1/usage')) return json({ isValid: true, remaining: 0.6, unit: 'USD' });
+    if (id === 'meadow' && pathname.endsWith('/user/balance')) return json({ balance_infos: [{ currency: 'CNY', total_balance: '3.20' }] });
     if (pathname.endsWith('/models')) return json({ object: 'list', data: (MODELS[id] || []).map((m) => ({ id: m, object: 'model' })) });
     if (pathname.endsWith('/chat/completions')) {
       const choice = (part) => ({ id: 'c1', object: 'chat.completion.chunk', model, choices: [{ index: 0, ...part }] });
@@ -89,7 +93,9 @@ function startProvider() {
 
 function providers(port) {
   const entry = (id, name, sub, protocol, accent, model) => [id, { name, sub, base_url: `http://127.0.0.1:${port}/${id}/v1`,
-    keys: id === 'lantern' ? [] : [`demo-${id}-key`], protocol, accent, default_model: model, fallback_model: '' }];
+    keys: id === 'lantern' ? [] : [`demo-${id}-key`], protocol, accent, default_model: model, fallback_model: '',
+    // Harbor stays careful, so its balance waits for a press of the button.
+    stealth_mode: id === 'harbor' }];
   write(path.join(home, 'ExoProxy', 'proxy_config.json'), {
     initialized: true, onboarding_seen: true, default_provider: 'sunrise', failover_queue: ['meadow', 'nightly'],
     providers: Object.fromEntries([

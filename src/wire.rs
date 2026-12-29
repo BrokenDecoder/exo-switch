@@ -10,6 +10,7 @@
 pub mod anthropic;
 mod chat;
 pub mod gemini;
+pub mod signatures;
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
@@ -1024,5 +1025,77 @@ mod tests {
             ] })
         );
         assert_eq!(model_listing(&[]), json!({ "models": [] }));
+    }
+
+    /// The provider numbers a call after its hidden thoughts or an empty text, so its
+    /// place in the stream and in the final list differ.
+    #[test]
+    fn every_app_gets_a_call_once_when_there_is_no_text() {
+        let read = |out: Vec<u8>| String::from_utf8(out).unwrap().lines().map(str::to_string).collect::<Vec<_>>();
+        let mut chat = crate::features::ChatToResponsesSse::new("m");
+        let mut from_chat = read(chat.push_line(r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":"{\"q\":1}"}},{"index":1,"id":"b","function":{"name":"g","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#));
+        from_chat.extend(read(chat.finish()));
+        let mut claude = crate::features::AnthropicToResponsesSse::new("m");
+        let mut from_claude = Vec::new();
+        for line in [
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"a","name":"f","input":{}}}"#,
+            r#"data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"q\":1}"}}"#,
+            r#"data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"b","name":"g","input":{}}}"#,
+            r#"data: {"type":"message_stop"}"#,
+        ] {
+            from_claude.extend(read(claude.push_line(line)));
+        }
+        for lines in [from_chat, from_claude] {
+            let wire = testkit::run(&mut anthropic::ToAnthropic::new(), &lines);
+            assert_eq!(wire.matches(r#""type":"tool_use""#).count(), 2, "{wire}");
+            let wire = testkit::run(&mut gemini::ToGemini::new(true), &lines);
+            assert_eq!(wire.matches("functionCall").count(), 2, "{wire}");
+            let wire = testkit::run(&mut chat::Stream::default(), &lines);
+            assert_eq!(wire.matches(r#""tool_calls":["#).count(), 2, "{wire}");
+        }
+    }
+
+    /// Grok Build refuses a stream with any of these fields missing.
+    #[test]
+    fn translated_streams_have_every_field_strict_clients_require() {
+        let mut chat = crate::features::ChatToResponsesSse::new("m");
+        let mut claude = crate::features::AnthropicToResponsesSse::new("m");
+        let mut google = gemini::FromGemini::new("m");
+        let mut streams = vec![Vec::new(), Vec::new(), Vec::new()];
+        for line in [
+            r#"data: {"model":"m","choices":[{"delta":{"content":"a"}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":9,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":4}}}"#,
+            "data: [DONE]",
+        ] {
+            streams[0].extend(chat.push_line(line));
+        }
+        for line in [
+            r#"data: {"type":"message_start","message":{"model":"m","usage":{"input_tokens":5,"cache_read_input_tokens":4}}}"#,
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a"}}"#,
+            r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}"#,
+            r#"data: {"type":"message_stop"}"#,
+        ] {
+            streams[1].extend(claude.push_line(line));
+        }
+        streams[2].extend(google.push_line(r#"data: {"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":2,"cachedContentTokenCount":4}}"#));
+        streams[2].extend(google.finish());
+        for stream in streams {
+            let text = String::from_utf8(stream).unwrap();
+            let events: Vec<Value> = text
+                .lines()
+                .filter_map(|l| serde_json::from_str(l.strip_prefix("data: ")?).ok())
+                .collect();
+            assert!(events.len() > 3, "{text}");
+            for (n, event) in events.iter().enumerate() {
+                assert_eq!(event["sequence_number"], n, "{event}");
+                assert!(event["response"].is_null() || event["response"]["created_at"].is_u64(), "{event}");
+            }
+            let usage = &events.last().unwrap()["response"]["usage"];
+            assert_eq!(usage["input_tokens_details"]["cached_tokens"], 4, "{usage}");
+            assert_eq!(usage["output_tokens_details"]["reasoning_tokens"], 0, "{usage}");
+            assert_eq!(usage["total_tokens"], 11, "{usage}");
+        }
     }
 }

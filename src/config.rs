@@ -1,6 +1,6 @@
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -180,6 +180,11 @@ pub fn claude_desktop_profile_path() -> PathBuf {
         .join(format!("{}.json", EXO_CLAUDE_DESKTOP_PROFILE_ID))
 }
 
+/// Where Gemini CLI keeps how it signs in, among other settings.
+pub fn gemini_settings_path() -> PathBuf {
+    home_dir().join(".gemini").join("settings.json")
+}
+
 pub fn gemini_env_path() -> PathBuf {
     home_dir().join(".gemini").join(".env")
 }
@@ -333,6 +338,12 @@ pub struct ProxyConfig {
     /// Deliver notifications for blocked models (independent of enforcement).
     #[serde(default = "default_true")]
     pub notify_luna: bool,
+    /// Ask providers what is left while the Providers page is open.
+    #[serde(default = "default_true")]
+    pub show_balances: bool,
+    /// Relays and signed-in accounts that answered when the user asked by hand.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub balance_providers: BTreeSet<String>,
     /// Show notices on top of other windows.
     #[serde(default = "default_true")]
     pub exa_overlay: bool,
@@ -434,6 +445,8 @@ impl Default for ProxyConfig {
             blocked_models: Vec::new(),
             hide_mascot: false,
             notify_luna: true,
+            show_balances: true,
+            balance_providers: Default::default(),
             exa_overlay: true,
             auto_check: Default::default(),
             dubias: Default::default(),

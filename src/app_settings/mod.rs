@@ -14,6 +14,7 @@ pub(crate) mod tests;
 
 pub use api::{last_change, list, remove, set_models, undo, undo_last};
 pub use draft::{change, look, problem, Draft};
+pub use strip::mentions_exo;
 pub use models::{all_listed, is_listed, models};
 
 use crate::config::{
@@ -52,6 +53,7 @@ pub const APPS: &[(&str, &str)] = &[
     ("codebuddy", "CodeBuddy"),
     ("zcode", "ZCode"),
     ("qoder", "Qoder"),
+    ("b3code", "b3 code"),
 ];
 
 /// Undo steps for what is shared between apps are kept under this name.
@@ -159,7 +161,11 @@ fn app_places(app: &str) -> Vec<Place> {
             )
         }
         "opencode" => one(Format::Json, opencode_config_path()),
-        "gemini" => one(Format::Lines, gemini_env_path()),
+        "gemini" => {
+            let mut all = one(Format::Lines, gemini_env_path());
+            all.extend(one(Format::Json, config::gemini_settings_path()));
+            all
+        }
         "deepseek" => {
             let credentials = config::dsh_home_dir().join(".credentials.yaml");
             let mut all = files(Format::Yaml, crate::wiring::dsh_patch_targets());
@@ -195,6 +201,7 @@ fn app_places(app: &str) -> Vec<Place> {
             Format::Json,
             h::qoder_dirs().iter().map(|d| d.join("settings.json")).collect(),
         ),
+        "b3code" => files(Format::Json, crate::b3code::settings_paths()),
         _ => Vec::new(),
     }
 }

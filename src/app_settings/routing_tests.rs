@@ -106,6 +106,7 @@ impl Exo {
         let state = AppState::new(cfg);
         let router = Router::new()
             .route("/p/:provider_id/v1/*subpath", axum::routing::any(crate::route_named_provider))
+            .route("/p/:provider_id/b3code/v1/*subpath", axum::routing::any(crate::b3code::route))
             .route("/v1/*subpath", axum::routing::any(crate::route_default_provider))
             .with_state(state.clone());
         let base = serve(router).await;
@@ -296,6 +297,37 @@ fn a_removed_model_or_a_broken_provider_never_reaches_another_one() {
         exo.state.update_config(|cfg| cfg.providers.remove("chat"));
         let (status, _, calls) = exo.ask("messages", "exo/chat/a").await;
         assert_eq!((status, calls.len()), (400, 0));
+    }));
+}
+
+/// b3 code has no list of its own: it asks for one, then sends back the names it got.
+#[test]
+fn b3_code_gets_its_models_from_exo_and_reaches_every_provider() {
+    run("b3_code_gets_its_models_from_exo_and_reaches_every_provider", || block_on(async {
+        let exo = Exo::start().await;
+        exo.set("pi", &["exo/chat/only-in-pi"]);
+        exo.set("b3code", &["exo/main@high/m", "exo/chat/m", "exo/claude/claude-opus-5-6"]);
+        let settings = fs::read_to_string(&crate::b3code::settings_paths()[0]).unwrap();
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        let address = settings["providerInstances"]["exo"]["config"]["baseUrl"].as_str().unwrap();
+        let base = format!("{}/p/{}", exo.base, address.split_once("/p/").unwrap().1);
+
+        let listed: Value = exo.http.get(format!("{base}/models")).send().await.unwrap().json().await.unwrap();
+        let shown: Vec<_> = listed["data"].as_array().unwrap().iter()
+            .map(|m| (m["id"].as_str().unwrap(), m["name"].as_str().unwrap(), m["owned_by"].as_str().unwrap())).collect();
+        assert_eq!(shown, [("exo/main@high/m", "m (main, high)", "main"), ("exo/chat/m", "m (chat)", "chat"),
+            ("exo/claude/claude-opus-5-6", "claude-opus-5-6 (claude)", "claude")]);
+
+        for ((id, ..), (key, effort)) in shown.iter().zip([("key-main", "high"), ("key-chat", "low"), ("key-claude", "low")]) {
+            exo.calls.lock().unwrap().clear();
+            let body = json!({ "model": id, "input": "hi", "reasoning": { "effort": "low" } });
+            let answer = exo.http.post(format!("{base}/responses")).json(&body).send().await.unwrap();
+            assert_eq!(answer.status().as_u16(), 200, "{id}");
+            let calls = exo.calls.lock().unwrap().clone();
+            assert_eq!((calls[0].key.as_str(), calls[0].effort.as_deref()), (key, Some(effort)), "{id}: {calls:?}");
+        }
+        let activity = exo.state.activity.lock().unwrap();
+        assert!(activity.len() == 3 && activity.iter().all(|r| r.client == "b3code"), "Exo knows who asked");
     }));
 }
 

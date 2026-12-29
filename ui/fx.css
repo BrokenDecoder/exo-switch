@@ -692,3 +692,17 @@ button.look-row { cursor: pointer; }
 .guide-shell p, .guide-shell output { line-height: 1.5; }
 .guide-shell .guide-foot { flex-wrap: wrap; }
 .guide-shell [hidden] { display: none !important; }
+
+/* What is left at a provider. */
+.prow .tag.bal { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.prow .tag.bal.low { color: var(--amber); }
+.left { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 28px; margin: 14px 0 2px; }
+.left[hidden] { display: none; }
+.left b { display: block; margin-top: 2px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.left .low b { color: var(--amber); }
+.left span, .left p { margin: 0; color: var(--text-2); font-size: 12.5px; }
+.left-part { flex: 0 1 190px; min-width: 130px; }
+.left-bar { height: 5px; margin: 6px 0 5px; border-radius: calc(3px * var(--round)); background: rgba(255, 255, 255, .1); overflow: hidden; }
+.left-bar i { display: block; height: 100%; background: var(--text); }
+.low .left-bar i { background: var(--amber); }
+.left-say { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

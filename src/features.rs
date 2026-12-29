@@ -12,11 +12,13 @@ use crate::config::{
 };
 use crate::probe::ProviderProbeState;
 use crate::proxy::{apply_provider_headers, ModelUsageRecord};
+use crate::wire::signatures;
 use bytes::Bytes;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -358,13 +360,15 @@ fn push_assistant_tool_call(
     call_id: &str,
     name: &str,
     args: &str,
-    deepseek_reasoner: bool,
+    model: &str,
 ) {
-    let tc = json!({
+    let deepseek_reasoner = is_deepseek_reasoner(model);
+    let mut tc = json!({
         "id": call_id,
         "type": "function",
         "function": { "name": name, "arguments": args }
     });
+    signatures::add_to_chat(model, call_id, &mut tc);
     if let Some(last) = messages.last_mut() {
         if last.get("role").and_then(|v| v.as_str()) == Some("assistant") {
             if let Some(arr) = last.get_mut("tool_calls").and_then(|v| v.as_array_mut()) {
@@ -392,6 +396,7 @@ fn push_assistant_tool_call(
 
 pub fn responses_to_chat_completions(body: &[u8]) -> Option<Bytes> {
     let parsed: Value = serde_json::from_slice(body).ok()?;
+    let parsed = crate::codex_tools::with_plain_tools(parsed);
     let obj = parsed.as_object()?;
     let model = obj.get("model")?.as_str()?;
     let ds_reasoner = is_deepseek_reasoner(model);
@@ -421,32 +426,17 @@ pub fn responses_to_chat_completions(body: &[u8]) -> Option<Bytes> {
                             .get("arguments")
                             .and_then(|v| v.as_str())
                             .unwrap_or("{}");
-                        push_assistant_tool_call(&mut messages, call_id, name, args, ds_reasoner);
+                        push_assistant_tool_call(&mut messages, call_id, name, args, model);
                     }
-                    "custom_tool_call" => {
-                        let call_id = item
-                            .get("call_id")
-                            .or_else(|| item.get("id"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("call_custom_0");
-                        let name = item
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("apply_patch");
-                        let raw_in = item.get("input").and_then(|v| v.as_str()).unwrap_or("");
-                        let args = serde_json::to_string(&json!({ "input": raw_in }))
-                            .unwrap_or_else(|_| "{}".to_string());
-                        push_assistant_tool_call(&mut messages, call_id, name, &args, ds_reasoner);
-                    }
-                    "function_call_output" | "custom_tool_call_output" => {
+                    "function_call_output" => {
                         let call_id = item
                             .get("call_id")
                             .and_then(|v| v.as_str())
                             .unwrap_or("call_0");
                         let out_str = item
                             .get("output")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
+                            .map(flatten_content_to_text)
+                            .filter(|text| !text.is_empty())
                             .unwrap_or_else(|| {
                                 item.get("output")
                                     .map(|v| v.to_string())
@@ -538,7 +528,7 @@ pub fn responses_to_chat_completions(body: &[u8]) -> Option<Bytes> {
         }
     }
     // The older DeepSeek reasoners always think, and take no level.
-    if let Some(effort) = parsed.pointer("/reasoning/effort").filter(|v| v.is_string() && !ds_reasoner) {
+    if let Some(effort) = parsed.pointer("/reasoning/effort").filter(|v| v.as_str().is_some_and(|e| !e.trim().is_empty()) && !ds_reasoner) {
         out.insert("reasoning_effort".into(), effort.clone());
     }
     if let Some(user) = obj.get("user") {
@@ -577,27 +567,6 @@ pub fn responses_to_chat_completions(body: &[u8]) -> Option<Bytes> {
                             "name": name,
                             "description": t.get("description").cloned().unwrap_or(json!("")),
                             "parameters": t.get("parameters").cloned().unwrap_or(json!({"type": "object", "properties": {}}))
-                        }
-                    }));
-                }
-            } else if ttype == "custom" {
-                if let Some(name) = t.get("name").and_then(|v| v.as_str()) {
-                    let desc = t
-                        .get("description")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Custom tool accepting raw text input.");
-                    chat_tools.push(json!({
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "description": desc,
-                            "parameters": {
-                                "type": "object",
-                                "properties": {
-                                    "input": { "type": "string", "description": "Raw tool/patch input payload" }
-                                },
-                                "required": ["input"]
-                            }
                         }
                     }));
                 }
@@ -757,7 +726,7 @@ pub fn chat_json_to_responses_json(chat_val: &Value, requested_model: &str) -> V
         .get("model")
         .and_then(|v| v.as_str())
         .unwrap_or(requested_model);
-    let (inp, out_tok) = extract_usage_tokens(chat_val);
+    let used = extract_usage_tokens_full(chat_val);
 
     let mut output_items: Vec<Value> = Vec::new();
     let msg = chat_val
@@ -780,7 +749,11 @@ pub fn chat_json_to_responses_json(chat_val: &Value, requested_model: &str) -> V
         }
         if let Some(tcs) = m.get("tool_calls").and_then(|v| v.as_array()) {
             for tc in tcs {
-                let cid = tc.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
+                let cid = tc["id"].as_str().filter(|id| !id.is_empty()).map_or_else(
+                    || format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    str::to_string,
+                );
+                signatures::keep_from_chat(&cid, tc);
                 let fname = tc
                     .get("function")
                     .and_then(|f| f.get("name"))
@@ -806,14 +779,30 @@ pub fn chat_json_to_responses_json(chat_val: &Value, requested_model: &str) -> V
     json!({
         "id": resp_id,
         "object": "response",
+        "created_at": now_secs() as u64,
         "status": "completed",
         "model": model,
         "output": output_items,
-        "usage": {
-            "input_tokens": inp,
-            "output_tokens": out_tok,
-            "total_tokens": inp + out_tok
-        }
+        "usage": responses_usage(used.input, used.output, used.cached)
+    })
+}
+
+/// One event of a Responses stream. Strict clients such as Grok Build refuse an
+/// event without its place in the stream.
+pub(crate) fn numbered_event(sequence: &Cell<u64>, event: &str, payload: &Value) -> String {
+    let mut payload = payload.clone();
+    payload["sequence_number"] = json!(sequence.replace(sequence.get() + 1));
+    format!("event: {event}\ndata: {payload}\n\n")
+}
+
+/// Token counts of a Responses answer, with the details strict clients require.
+pub(crate) fn responses_usage(input: u64, output: u64, cached: u64) -> Value {
+    json!({
+        "input_tokens": input,
+        "input_tokens_details": { "cached_tokens": cached },
+        "output_tokens": output,
+        "output_tokens_details": { "reasoning_tokens": 0 },
+        "total_tokens": input + output
     })
 }
 
@@ -828,8 +817,14 @@ pub struct ChatToResponsesSse {
     pub full_text: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    cached_tokens: u64,
     pub tool_calls: HashMap<usize, (String, String, String)>,
+    /// The provider's number for a call, and ours. Some give every call the same one.
+    call_slots: HashMap<u64, usize>,
+    /// Calls the client has heard of. Their id must stay.
+    announced: HashSet<usize>,
     finish_reason: String,
+    sequence: Cell<u64>,
 }
 
 impl ChatToResponsesSse {
@@ -845,13 +840,13 @@ impl ChatToResponsesSse {
             full_text: String::new(),
             input_tokens: 0,
             output_tokens: 0,
+            cached_tokens: 0,
             tool_calls: HashMap::new(),
+            call_slots: HashMap::new(),
+            announced: HashSet::new(),
             finish_reason: String::new(),
+            sequence: Cell::new(0),
         }
-    }
-
-    fn fmt_sse(event: &str, payload: &Value) -> String {
-        format!("event: {}\ndata: {}\n\n", event, payload)
     }
 
     pub fn push_line(&mut self, line: &str) -> Vec<u8> {
@@ -886,24 +881,27 @@ impl ChatToResponsesSse {
                 self.model = m.trim().to_string();
             }
         }
-        let (inp, out_t) = extract_usage_tokens(&val);
-        if inp > 0 {
-            self.input_tokens = inp;
+        let used = extract_usage_tokens_full(&val);
+        if used.input > 0 {
+            self.input_tokens = used.input;
         }
-        if out_t > 0 {
-            self.output_tokens = out_t;
+        if used.output > 0 {
+            self.output_tokens = used.output;
         }
+        self.cached_tokens = self.cached_tokens.max(used.cached);
 
         let mut out = String::new();
         if !self.started {
             self.started = true;
-            out.push_str(&Self::fmt_sse(
+            out.push_str(&numbered_event(
+                &self.sequence,
                 "response.created",
                 &json!({
                     "type": "response.created",
                     "response": {
                         "id": self.resp_id,
                         "object": "response",
+                        "created_at": now_secs() as u64,
                         "status": "in_progress",
                         "model": self.model,
                         "output": []
@@ -922,7 +920,8 @@ impl ChatToResponsesSse {
                 if !txt.is_empty() {
                     if !self.msg_added {
                         self.msg_added = true;
-                        out.push_str(&Self::fmt_sse(
+                        out.push_str(&numbered_event(
+                            &self.sequence,
                             "response.output_item.added",
                             &json!({
                                 "type": "response.output_item.added",
@@ -938,7 +937,8 @@ impl ChatToResponsesSse {
                         ));
                     }
                     self.full_text.push_str(txt);
-                    out.push_str(&Self::fmt_sse(
+                    out.push_str(&numbered_event(
+                        &self.sequence,
                         "response.output_text.delta",
                         &json!({
                             "type": "response.output_text.delta",
@@ -950,59 +950,82 @@ impl ChatToResponsesSse {
                     ));
                 }
             }
-            if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
-                for tc in tcs {
-                    let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                    let fresh = !self.tool_calls.contains_key(&idx);
-                    let resp = &self.resp_id;
-                    // Without an id from the provider, one that no other answer uses.
-                    let entry = self.tool_calls.entry(idx).or_insert_with(|| {
-                        (
-                            format!("call_{}_{}", &resp[5..], idx),
-                            String::new(),
-                            String::new(),
-                        )
-                    });
-                    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                        if !id.is_empty() {
-                            entry.0 = id.to_string();
-                        }
-                    }
-                    if let Some(f) = tc.get("function") {
-                        if let Some(name) = f.get("name").and_then(|v| v.as_str()) {
-                            entry.1.push_str(name);
-                        }
-                        if fresh {
-                            out.push_str(&Self::fmt_sse(
-                                "response.output_item.added",
-                                &json!({
-                                    "type": "response.output_item.added",
-                                    "output_index": idx + 1,
-                                    "item": { "id": format!("fc_{}", entry.0), "type": "function_call", "status": "in_progress", "call_id": entry.0, "name": entry.1, "arguments": "" }
-                                }),
-                            ));
-                        }
-                        if let Some(args) = f
-                            .get("arguments")
-                            .and_then(|v| v.as_str())
-                            .filter(|a| !a.is_empty())
-                        {
-                            entry.2.push_str(args);
-                            out.push_str(&Self::fmt_sse(
-                                "response.function_call_arguments.delta",
-                                &json!({
-                                    "type": "response.function_call_arguments.delta",
-                                    "item_id": format!("fc_{}", entry.0),
-                                    "output_index": idx + 1,
-                                    "delta": args
-                                }),
-                            ));
-                        }
-                    }
-                }
+            for (position, call) in delta["tool_calls"].as_array().into_iter().flatten().enumerate() {
+                self.push_tool_call(position, call, &mut out);
             }
         }
         out.into_bytes()
+    }
+
+    /// Which call a part belongs to. A new id and name after a whole call start another.
+    fn call_slot(&mut self, position: usize, call: &Value) -> usize {
+        let at = call["index"].as_u64().unwrap_or(position as u64);
+        let filled = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+        let next = self.tool_calls.len();
+        let known = self.call_slots.get(&at).copied().filter(|slot| {
+            let (id, name, args) = &self.tool_calls[slot];
+            let another = filled(&call["id"])
+                && call["id"] != id.as_str()
+                && filled(&call["function"]["name"])
+                && !name.is_empty()
+                && serde_json::from_str::<Value>(args).is_ok();
+            !another
+        });
+        if let Some(slot) = known {
+            return slot;
+        }
+        self.call_slots.insert(at, next);
+        // Without an id from the provider, one that no other answer uses.
+        let id = format!("call_{}_{next}", &self.resp_id[5..]);
+        self.tool_calls.insert(next, (id, String::new(), String::new()));
+        next
+    }
+
+    fn push_tool_call(&mut self, position: usize, part: &Value, out: &mut String) {
+        let slot = self.call_slot(position, part);
+        let Some(call) = self.tool_calls.get_mut(&slot) else {
+            return;
+        };
+        let known = self.announced.contains(&slot);
+        if let Some(id) = part["id"].as_str().filter(|id| !id.is_empty() && !known) {
+            call.0 = id.to_string();
+        }
+        signatures::keep_from_chat(&call.0, part);
+        // Some providers repeat the whole name in every part.
+        if let Some(name) = part["function"]["name"].as_str().filter(|name| *name != call.1) {
+            call.1.push_str(name);
+        }
+        let args = part["function"]["arguments"].as_str().unwrap_or_default();
+        call.2.push_str(args);
+        if call.1.is_empty() {
+            return;
+        }
+        let item_id = format!("fc_{}", call.0);
+        let mut delta = args;
+        if self.announced.insert(slot) {
+            delta = &call.2;
+            out.push_str(&numbered_event(
+                &self.sequence,
+                "response.output_item.added",
+                &json!({
+                    "type": "response.output_item.added",
+                    "output_index": slot + 1,
+                    "item": { "id": item_id, "type": "function_call", "status": "in_progress", "call_id": call.0, "name": call.1, "arguments": "" }
+                }),
+            ));
+        }
+        if !delta.is_empty() {
+            out.push_str(&numbered_event(
+                &self.sequence,
+                "response.function_call_arguments.delta",
+                &json!({
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": item_id,
+                    "output_index": slot + 1,
+                    "delta": delta
+                }),
+            ));
+        }
     }
 
     /// Ends the answer as failed, so the tool tries again and does not take half
@@ -1012,7 +1035,7 @@ impl ChatToResponsesSse {
             return Vec::new();
         }
         self.completed = true;
-        failed_response(&self.resp_id, &self.model, why)
+        failed_response(&self.sequence, &self.resp_id, &self.model, why)
     }
 
     pub fn finish(&mut self) -> Vec<u8> {
@@ -1029,11 +1052,12 @@ impl ChatToResponsesSse {
         let mut output_items: Vec<Value> = Vec::new();
         // Tools read finished items from `output_item.done`, not from the list at the end.
         let mut done = |out: &mut String, index: usize, item: Value| {
-            out.push_str(&Self::fmt_sse("response.output_item.done", &json!({ "type": "response.output_item.done", "output_index": index, "item": item })));
+            out.push_str(&numbered_event(&self.sequence, "response.output_item.done", &json!({ "type": "response.output_item.done", "output_index": index, "item": item })));
             output_items.push(item);
         };
         if !self.full_text.is_empty() {
-            out.push_str(&Self::fmt_sse(
+            out.push_str(&numbered_event(
+                &self.sequence,
                 "response.output_text.done",
                 &json!({ "type": "response.output_text.done", "item_id": self.msg_id, "output_index": 0, "content_index": 0, "text": self.full_text }),
             ));
@@ -1083,31 +1107,28 @@ impl ChatToResponsesSse {
             "response": {
                 "id": self.resp_id,
                 "object": "response",
+                "created_at": now_secs() as u64,
                 "status": if short { "incomplete" } else { "completed" },
                 "model": self.model,
                 "output": output_items,
-                "usage": {
-                    "input_tokens": self.input_tokens,
-                    "output_tokens": self.output_tokens,
-                    "total_tokens": self.input_tokens + self.output_tokens
-                }
+                "usage": responses_usage(self.input_tokens, self.output_tokens, self.cached_tokens)
             }
         });
         if short {
             ev["response"]["incomplete_details"] = json!({ "reason": "max_output_tokens" });
         }
-        out.push_str(&Self::fmt_sse(kind, &ev));
+        out.push_str(&numbered_event(&self.sequence, kind, &ev));
         out.push_str("data: [DONE]\n\n");
         out.into_bytes()
     }
 }
 
-fn failed_response(id: &str, model: &str, why: &str) -> Vec<u8> {
+fn failed_response(sequence: &Cell<u64>, id: &str, model: &str, why: &str) -> Vec<u8> {
     let ev = json!({
         "type": "response.failed",
-        "response": { "id": id, "object": "response", "status": "failed", "model": model, "output": [], "error": { "code": "server_error", "message": why } }
+        "response": { "id": id, "object": "response", "created_at": now_secs() as u64, "status": "failed", "model": model, "output": [], "error": { "code": "server_error", "message": why } }
     });
-    format!("event: response.failed\ndata: {ev}\n\n").into_bytes()
+    numbered_event(sequence, "response.failed", &ev).into_bytes()
 }
 
 // ---------------------------------------------------------------------------
@@ -1195,6 +1216,7 @@ fn anthropic_content_part(part: &Value) -> Option<Value> {
 
 pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
     let parsed: Value = serde_json::from_slice(body).ok()?;
+    let parsed = crate::codex_tools::with_plain_tools(parsed);
     let obj = parsed.as_object()?;
     let model = obj.get("model")?.as_str()?;
 
@@ -1226,32 +1248,18 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
                             .get("arguments")
                             .and_then(|v| v.as_str())
                             .unwrap_or("{}");
-                        let input_val: Value = serde_json::from_str(args_str)
-                            .unwrap_or_else(|_| json!({ "raw": args_str }));
+                        let input_val = match serde_json::from_str::<Value>(args_str) {
+                            Ok(object) if object.is_object() => object,
+                            _ if args_str.trim().is_empty() => json!({}),
+                            _ => json!({ "raw": args_str }),
+                        };
                         push_anthropic_block(
                             &mut messages,
                             "assistant",
                             json!({ "type": "tool_use", "id": call_id, "name": name, "input": input_val }),
                         );
                     }
-                    "custom_tool_call" => {
-                        let call_id = item
-                            .get("call_id")
-                            .or_else(|| item.get("id"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("toolu_custom_0");
-                        let name = item
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("apply_patch");
-                        let raw_in = item.get("input").and_then(|v| v.as_str()).unwrap_or("");
-                        push_anthropic_block(
-                            &mut messages,
-                            "assistant",
-                            json!({ "type": "tool_use", "id": call_id, "name": name, "input": { "input": raw_in } }),
-                        );
-                    }
-                    "function_call_output" | "custom_tool_call_output" => {
+                    "function_call_output" => {
                         let call_id = item
                             .get("call_id")
                             .and_then(|v| v.as_str())
@@ -1318,15 +1326,16 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
 
     let mut out = serde_json::Map::new();
     out.insert("model".into(), json!(model));
+    // Newer models can write more, and what they think counts too.
+    let is_adaptive_claude = crate::thinking::is_adaptive_claude(model);
     let max_tok = obj
         .get("max_output_tokens")
         .and_then(|v| v.as_u64())
-        .unwrap_or(8192)
+        .unwrap_or(if is_adaptive_claude { 32000 } else { 8192 })
         .clamp(256, 64000);
     out.insert("max_tokens".into(), json!(max_tok));
     let stream = obj.get("stream").and_then(|v| v.as_bool()).unwrap_or(false);
     out.insert("stream".into(), json!(stream));
-    let is_adaptive_claude = crate::thinking::is_adaptive_claude(model);
     let mut thinking_on = false;
     if let Some(effort_raw) = obj
         .get("reasoning")
@@ -1404,24 +1413,6 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
                         "input_schema": schema
                     }));
                 }
-            } else if ttype == "custom" {
-                if let Some(n) = t.get("name").and_then(|v| v.as_str()) {
-                    let desc = t
-                        .get("description")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Custom tool accepting raw text input.");
-                    anth_tools.push(json!({
-                        "name": n,
-                        "description": desc,
-                        "input_schema": {
-                            "type": "object",
-                            "properties": {
-                                "input": { "type": "string", "description": "Raw tool/patch input payload" }
-                            },
-                            "required": ["input"]
-                        }
-                    }));
-                }
             }
         }
         if let Some(last_tool) = anth_tools.last_mut().and_then(|v| v.as_object_mut()) {
@@ -1446,6 +1437,10 @@ pub fn responses_to_anthropic_messages(body: &[u8]) -> Option<Bytes> {
                 if choice["type"] != "none" {
                     choice["disable_parallel_tool_use"] = json!(!parallel);
                 }
+            }
+            // Claude refuses to think when it must use a tool.
+            if choice["type"] == "any" || choice["type"] == "tool" {
+                out.remove("thinking");
             }
             if !choice.is_null() {
                 out.insert("tool_choice".into(), choice);
@@ -1534,12 +1529,7 @@ pub fn anthropic_json_to_responses_json(anth_val: &Value, requested_model: &str)
         "model": model,
         "output": output_items,
         "output_text": joined_text,
-        "usage": {
-            "input_tokens": u.input,
-            "output_tokens": u.output,
-            "total_tokens": u.input + u.output,
-            "input_tokens_details": { "cached_tokens": u.cached }
-        }
+        "usage": responses_usage(u.input, u.output, u.cached)
     });
     if let Some(obj) = resp.as_object_mut() {
         obj.insert("error".into(), Value::Null);
@@ -1559,8 +1549,11 @@ pub struct AnthropicToResponsesSse {
     text_open: bool,
     full_text: String,
     active_tools: HashMap<usize, (String, String, String)>, // block_idx -> (call_id, name, args)
+    /// Input that came with the start of a call, for providers that send no parts.
+    whole_inputs: HashMap<usize, String>,
     finished: bool,
     stop_reason: String,
+    sequence: Cell<u64>,
 }
 
 impl AnthropicToResponsesSse {
@@ -1578,19 +1571,18 @@ impl AnthropicToResponsesSse {
             text_open: false,
             full_text: String::new(),
             active_tools: HashMap::new(),
+            whole_inputs: HashMap::new(),
             finished: false,
             stop_reason: String::new(),
+            sequence: Cell::new(0),
         }
-    }
-
-    fn fmt_sse(event: &str, payload: &Value) -> String {
-        format!("event: {}\ndata: {}\n\n", event, payload)
     }
 
     fn ensure_started(&mut self, out: &mut String) {
         if !self.started {
             self.started = true;
-            out.push_str(&Self::fmt_sse(
+            out.push_str(&numbered_event(
+                &self.sequence,
                 "response.created",
                 &json!({
                     "type": "response.created",
@@ -1605,6 +1597,16 @@ impl AnthropicToResponsesSse {
                 }),
             ));
         }
+    }
+
+    /// Some providers only know the input at the end of an answer.
+    fn count(&mut self, usage: &Value) {
+        let part = |name: &str| usage[name].as_u64().unwrap_or(0);
+        let (read, written) = (part("cache_read_input_tokens"), part("cache_creation_input_tokens"));
+        self.cached_tokens = self.cached_tokens.max(read);
+        self.written_tokens = self.written_tokens.max(written);
+        self.input_tokens = self.input_tokens.max(part("input_tokens") + read + written);
+        self.output_tokens = self.output_tokens.max(part("output_tokens"));
     }
 
     pub fn push_line(&mut self, line: &str) -> Vec<u8> {
@@ -1631,22 +1633,7 @@ impl AnthropicToResponsesSse {
                         }
                     }
                     if let Some(u) = msg.get("usage") {
-                        let base_in = u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-                        let cache_read = u
-                            .get("cache_read_input_tokens")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0);
-                        let cache_create = u
-                            .get("cache_creation_input_tokens")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0);
-                        self.cached_tokens = self.cached_tokens.max(cache_read);
-                        self.written_tokens = self.written_tokens.max(cache_create);
-                        self.input_tokens =
-                            self.input_tokens.max(base_in + cache_read + cache_create);
-                        if let Some(o) = u.get("output_tokens").and_then(|v| v.as_u64()) {
-                            self.output_tokens = self.output_tokens.max(o);
-                        }
+                        self.count(u);
                     }
                 }
                 self.ensure_started(&mut out);
@@ -1659,7 +1646,8 @@ impl AnthropicToResponsesSse {
                         "text" => {
                             if !self.text_open {
                                 self.text_open = true;
-                                out.push_str(&Self::fmt_sse(
+                                out.push_str(&numbered_event(
+                                    &self.sequence,
                                     "response.output_item.added",
                                     &json!({
                                         "type": "response.output_item.added",
@@ -1673,7 +1661,8 @@ impl AnthropicToResponsesSse {
                                         }
                                     }),
                                 ));
-                                out.push_str(&Self::fmt_sse(
+                                out.push_str(&numbered_event(
+                                    &self.sequence,
                                     "response.content_part.added",
                                     &json!({
                                         "type": "response.content_part.added",
@@ -1689,15 +1678,15 @@ impl AnthropicToResponsesSse {
                             let call_id = cb
                                 .get("id")
                                 .and_then(|v| v.as_str())
-                                .unwrap_or("call_0")
-                                .to_string();
+                                .map_or_else(|| format!("call_{}_{idx}", &self.resp_id[10..]), str::to_string);
                             let name = cb
                                 .get("name")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("tool")
                                 .to_string();
                             let out_idx = idx + 1;
-                            out.push_str(&Self::fmt_sse(
+                            out.push_str(&numbered_event(
+                                &self.sequence,
                                 "response.output_item.added",
                                 &json!({
                                     "type": "response.output_item.added",
@@ -1712,6 +1701,9 @@ impl AnthropicToResponsesSse {
                                     }
                                 }),
                             ));
+                            if cb["input"].as_object().is_some_and(|input| !input.is_empty()) {
+                                self.whole_inputs.insert(idx, cb["input"].to_string());
+                            }
                             self.active_tools
                                 .insert(idx, (call_id, name, String::new()));
                         }
@@ -1729,7 +1721,8 @@ impl AnthropicToResponsesSse {
                                 if !txt.is_empty() {
                                     if !self.text_open {
                                         self.text_open = true;
-                                        out.push_str(&Self::fmt_sse(
+                                        out.push_str(&numbered_event(
+                                            &self.sequence,
                                             "response.output_item.added",
                                             &json!({
                                                 "type": "response.output_item.added",
@@ -1745,7 +1738,8 @@ impl AnthropicToResponsesSse {
                                         ));
                                     }
                                     self.full_text.push_str(txt);
-                                    out.push_str(&Self::fmt_sse(
+                                    out.push_str(&numbered_event(
+                                        &self.sequence,
                                         "response.output_text.delta",
                                         &json!({
                                             "type": "response.output_text.delta",
@@ -1765,7 +1759,8 @@ impl AnthropicToResponsesSse {
                                         self.active_tools.get_mut(&idx)
                                     {
                                         args.push_str(pj);
-                                        out.push_str(&Self::fmt_sse(
+                                        out.push_str(&numbered_event(
+                                            &self.sequence,
                                             "response.function_call_arguments.delta",
                                             &json!({
                                                 "type": "response.function_call_arguments.delta",
@@ -1794,9 +1789,7 @@ impl AnthropicToResponsesSse {
                     self.stop_reason = r.to_string();
                 }
                 if let Some(u) = val.get("usage") {
-                    if let Some(o) = u.get("output_tokens").and_then(|v| v.as_u64()) {
-                        self.output_tokens = self.output_tokens.max(o);
-                    }
+                    self.count(u);
                 }
             }
             "message_stop" => {
@@ -1813,7 +1806,7 @@ impl AnthropicToResponsesSse {
             return Vec::new();
         }
         self.finished = true;
-        failed_response(&self.resp_id, &self.model, why)
+        failed_response(&self.sequence, &self.resp_id, &self.model, why)
     }
 
     pub fn finish(&mut self) -> Vec<u8> {
@@ -1826,7 +1819,8 @@ impl AnthropicToResponsesSse {
 
         let mut final_output: Vec<Value> = Vec::new();
         if self.text_open || !self.full_text.is_empty() {
-            out.push_str(&Self::fmt_sse(
+            out.push_str(&numbered_event(
+                &self.sequence,
                 "response.output_text.done",
                 &json!({
                     "type": "response.output_text.done",
@@ -1843,7 +1837,8 @@ impl AnthropicToResponsesSse {
                 "role": "assistant",
                 "content": [{ "type": "output_text", "text": self.full_text, "annotations": [] }]
             });
-            out.push_str(&Self::fmt_sse(
+            out.push_str(&numbered_event(
+                &self.sequence,
                 "response.output_item.done",
                 &json!({
                     "type": "response.output_item.done",
@@ -1859,7 +1854,7 @@ impl AnthropicToResponsesSse {
         for idx in tool_indices {
             if let Some((call_id, name, args)) = self.active_tools.get(&idx) {
                 let final_args = if args.trim().is_empty() {
-                    "{}"
+                    self.whole_inputs.get(&idx).map_or("{}", String::as_str)
                 } else {
                     args.as_str()
                 };
@@ -1871,7 +1866,8 @@ impl AnthropicToResponsesSse {
                     "arguments": final_args,
                     "status": "completed"
                 });
-                out.push_str(&Self::fmt_sse(
+                out.push_str(&numbered_event(
+                    &self.sequence,
                     "response.function_call_arguments.done",
                     &json!({
                         "type": "response.function_call_arguments.done",
@@ -1880,7 +1876,8 @@ impl AnthropicToResponsesSse {
                         "arguments": final_args
                     }),
                 ));
-                out.push_str(&Self::fmt_sse(
+                out.push_str(&numbered_event(
+                    &self.sequence,
                     "response.output_item.done",
                     &json!({
                         "type": "response.output_item.done",
@@ -1898,7 +1895,8 @@ impl AnthropicToResponsesSse {
         } else {
             "response.completed"
         };
-        out.push_str(&Self::fmt_sse(
+        out.push_str(&numbered_event(
+            &self.sequence,
             kind,
             &json!({
                 "type": kind,
@@ -1911,12 +1909,7 @@ impl AnthropicToResponsesSse {
                     "model": self.model,
                     "output": final_output,
                     "output_text": self.full_text,
-                    "usage": {
-                        "input_tokens": self.input_tokens,
-                        "output_tokens": self.output_tokens,
-                        "total_tokens": self.input_tokens + self.output_tokens,
-                        "input_tokens_details": { "cached_tokens": self.cached_tokens }
-                    }
+                    "usage": responses_usage(self.input_tokens, self.output_tokens, self.cached_tokens)
                 }
             }),
         ));
@@ -1937,132 +1930,6 @@ pub fn save_usage_stats(stats: &PersistedUsageStats) {
     let path = usage_stats_path();
     if let Ok(body) = serde_json::to_string_pretty(stats) {
         let _ = crate::config::atomic_write_file(&path, body.as_bytes());
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 6. Tier 2: Provider Balance Lookup
-// ---------------------------------------------------------------------------
-#[derive(Debug, Clone, Serialize)]
-pub struct BalanceResult {
-    pub ok: bool,
-    pub display: String,
-    pub endpoint: String,
-    pub detail: String,
-}
-
-pub async fn check_provider_balance(
-    client: &reqwest::Client,
-    entry: &ProviderEntry,
-) -> BalanceResult {
-    let key = entry
-        .keys
-        .iter()
-        .map(|k| k.trim())
-        .find(|k| !k.is_empty())
-        .unwrap_or("");
-    if key.is_empty() {
-        return BalanceResult {
-            ok: false,
-            display: "No key".into(),
-            endpoint: String::new(),
-            detail: "Add an API key first to check balance.".into(),
-        };
-    }
-    let base = normalize_base_url(&entry.base_url);
-    let root = base.trim_end_matches("/v1").trim_end_matches('/');
-    let candidates = [
-        format!("{}/dashboard/billing/credit_grants", base),
-        format!("{}/v1/dashboard/billing/credit_grants", root),
-        format!("{}/credits", base),
-        format!("{}/user/balance", root),
-        format!("{}/api/user/self", root),
-    ];
-
-    for url in candidates {
-        let mut hdrs = reqwest::header::HeaderMap::new();
-        if let Ok(uv) = reqwest::header::HeaderValue::from_str(&crate::proxy::last_any_ua()) {
-            hdrs.insert(reqwest::header::USER_AGENT, uv);
-        }
-        if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", key)) {
-            hdrs.insert(reqwest::header::AUTHORIZATION, v);
-        }
-        apply_provider_headers(&mut hdrs, entry, &base);
-        let Ok(resp) = client
-            .get(&url)
-            .headers(hdrs)
-            .timeout(Duration::from_secs(6))
-            .send()
-            .await
-        else {
-            continue;
-        };
-        if !resp.status().is_success() {
-            continue;
-        }
-        let Ok(val) = resp.json::<Value>().await else {
-            continue;
-        };
-        // Parse common billing JSON schemas
-        if let Some(avail) = val.get("total_available").and_then(|v| v.as_f64()) {
-            let granted = val
-                .get("total_granted")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            return BalanceResult {
-                ok: true,
-                display: format!("${:.2} left", avail),
-                endpoint: url,
-                detail: format!("Available: ${:.2} / Granted: ${:.2}", avail, granted),
-            };
-        }
-        if let Some(data) = val.get("data") {
-            if let (Some(total), Some(usage)) = (
-                data.get("total_credits").and_then(|v| v.as_f64()),
-                data.get("total_usage").and_then(|v| v.as_f64()),
-            ) {
-                let left = (total - usage).max(0.0);
-                return BalanceResult {
-                    ok: true,
-                    display: format!("${:.2} left", left),
-                    endpoint: url,
-                    detail: format!("Credits: ${:.2} total, ${:.2} used", total, usage),
-                };
-            }
-            if let Some(quota) = data.get("quota").and_then(|v| v.as_f64()) {
-                // One-API / New-API quota units (500000 = $1)
-                let usd = quota / 500_000.0;
-                return BalanceResult {
-                    ok: true,
-                    display: format!("${:.2} left", usd),
-                    endpoint: url,
-                    detail: format!("Quota: {:.0} units (~${:.2})", quota, usd),
-                };
-            }
-        }
-        if let Some(infos) = val.get("balance_infos").and_then(|v| v.as_array()) {
-            if let Some(first) = infos.first() {
-                if let Some(tot) = first.get("total_balance").and_then(|v| v.as_str()) {
-                    let cur = first
-                        .get("currency")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("USD");
-                    return BalanceResult {
-                        ok: true,
-                        display: format!("{} {}", tot, cur),
-                        endpoint: url,
-                        detail: format!("Total balance: {} {}", tot, cur),
-                    };
-                }
-            }
-        }
-    }
-
-    BalanceResult {
-        ok: false,
-        display: "Unsupported".into(),
-        endpoint: String::new(),
-        detail: "This provider does not expose a standard credit/balance endpoint.".into(),
     }
 }
 
